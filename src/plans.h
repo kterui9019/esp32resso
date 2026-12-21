@@ -3,6 +3,32 @@
 #include "control.h"
 struct Plans {
   Profile items[MaxProfiles];
+  // IDs 0..7 belong to user profiles. The calibration ID never changes as
+  // users add or remove profiles and never takes up an editable slot.
+  static constexpr int CalibrationId = 8;
+  static_assert(MaxProfiles <= CalibrationId, "reserved calibration profile ID");
+  static const Profile& calibrationProfile() {
+    static const Profile cal = {
+      "バルブ校正", 7,
+      {{"測定 1", true, false, 4,   8000, 0, 0, Basis::Sensor},
+       {"測定 2", true, false, 4.5, 8000, 0, 0, Basis::Sensor},
+       {"測定 3", true, false, 5,   8000, 0, 0, Basis::Sensor},
+       {"測定 4", true, false, 5.5, 8000, 0, 0, Basis::Sensor},
+       {"測定 5", true, false, 6,   8000, 0, 0, Basis::Sensor},
+       {"測定 6", true, false, 6.5, 8000, 0, 0, Basis::Sensor},
+       {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor}}, true};
+    return cal;
+  }
+  const Profile* byId(int id) const {
+    if (id == CalibrationId) return &calibrationProfile();
+    return id >= 0 && id < count ? &items[id] : nullptr;
+  }
+  int indexOf(const Profile* p) const {
+    if (p == &calibrationProfile()) return CalibrationId;
+    for (int i = 0; i < count; ++i)
+      if (p == &items[i]) return i;
+    return -1;
+  }
   Hydraulics hydraulics;
   bool allowed(const Profile& p) const { return p.allowed(hydraulics); }
   bool readModel(JsonVariantConst v) {
@@ -98,9 +124,31 @@ struct Plans {
     ki = doc["ki"];
     rev = doc["rev"];
     count = 0;
-    for (JsonVariantConst v : a)
-      if (!parse(v, items[count++])) return false;
+    for (JsonVariantConst v : a) {
+      if (!parse(v, items[count])) return false;
+      if (!items[count].calibration) ++count;
+    }
+    // Drop old v4 calibration entries. Invalidate cached indices after compaction.
+    // The next normal save persists the new revision and the compacted list.
+    if (static_cast<size_t>(count) != a.size()) ++rev;
     return true;
+  }
+  static void writeProfile(JsonObject v, const Profile& p) {
+    v["name"] = p.name;
+    if (p.calibration) v["calibration"] = true;
+    auto steps = v.createNestedArray("steps");
+    for (int k = 0; k < p.count; k++) {
+      const auto& s = p.steps[k];
+      auto j = steps.createNestedObject();
+      j["name"] = s.name;
+      j["bar"] = s.pressure;
+      if (s.mode != Basis::Sensor) j["mode"] = modeName(s.mode);
+      j["ramp"] = s.ramp;
+      j["value"] = s.target;
+      j["ms"] = s.duration;
+      j["until"] = s.until;
+      j["weight"] = s.weight;
+    }
   }
   void write(JsonDocument& doc) const {
     auto h=doc.createNestedObject("hydraulics");
@@ -114,25 +162,11 @@ struct Plans {
     doc["ki"] = ki;
     doc["rev"] = rev;
     auto a = doc.createNestedArray("profiles");
-    for (int i = 0; i < count; i++) {
-      const auto& p = items[i];
-      auto v = a.createNestedObject();
-      v["name"] = p.name;
-      if (p.calibration) v["calibration"] = true;
-      auto steps = v.createNestedArray("steps");
-      for (int k = 0; k < p.count; k++) {
-        const auto& s = p.steps[k];
-        auto j = steps.createNestedObject();
-        j["name"] = s.name;
-        j["bar"] = s.pressure;
-        if (s.mode != Basis::Sensor) j["mode"] = modeName(s.mode);
-        j["ramp"] = s.ramp;
-        j["value"] = s.target;
-        j["ms"] = s.duration;
-        j["until"] = s.until;
-        j["weight"] = s.weight;
-      }
-    }
+    for (int i = 0; i < count; i++) writeProfile(a.createNestedObject(), items[i]);
+  }
+  void writeResponse(JsonDocument& doc) const {
+    write(doc);
+    writeProfile(doc.createNestedObject("calibrationProfile"), calibrationProfile());
   }
   bool change(JsonVariantConst d) {
     if (!d["rev"].is<uint32_t>() || d["rev"] != rev) return false;
@@ -151,7 +185,8 @@ struct Plans {
       if (d["op"] == "erase" && i < count) {
         for (int k = i + 1; k < count; k++) items[k - 1] = items[k];
         --count;
-      } else if (d["op"] == "save" && parse(d["p"], items[i]) && allowed(items[i])) {
+      } else if (d["op"] == "save" && !(d["p"]["calibration"] | false) &&
+                 parse(d["p"], items[i]) && allowed(items[i])) {
         if (i == count) ++count;
       } else
         return false;

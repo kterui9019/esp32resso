@@ -9,7 +9,10 @@
     {name:'DOT 36 g',steps:[phase('蒸らし',3,8),phase('抽出',9,40,false,36)]}
   ]
   const hydraulics={fixed:0,p1:0,q1:0,p2:0,q2:0,pMax:0,qMax:0,u1:0,u2:0,pLoad:0,qLoad:0}
-  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics}
+  const calibrationProfile={name:'バルブ校正',calibration:true,
+    steps:Array.from({length:7},(_,i)=>({...phase(i===6?'最大出力':'測定 '+(i+1),i===6?100:4+i*.5,8),bar:i<6}))}
+  const profileAt=i=>i===8?calibrationProfile:profiles[i]
+  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile}
   // Synthetic plateaus [bar, command %, g/s]. No parameters are pre-applied.
   const valve=[[4,23,0],[4.5,31,.4],[5,42,1.2],[5.5,52,2],[6,65,2.8],[6.5,81,3.6],[6.8,100,4.2]]
   function sampleAt(ms,steps) {
@@ -37,6 +40,7 @@
       if(opt.method==='POST'){
         const x=JSON.parse(opt.body.get('change'))
         if(x.rev!==plans.rev||start!==null||stopAt!==null)return reply(undefined,409)
+        if((x.op==='save'||x.op==='erase')&&(x.i>=8||x.p?.calibration))return reply(undefined,422)
         if(x.op==='save'){
           if(x.p.steps.some(s=>s.bar&&s.mode&&s.mode!=='sensor'&&!estimate(s.mode,s.value,0)))
             return reply(undefined,422)
@@ -76,7 +80,7 @@
       this.readyState=1
       setTimeout(()=>this.onmessage({data:'{"client":1}'}),10)
       this.timer=setInterval(()=>{
-        const t=now(),plan=profiles[profileId]
+        const t=now(),plan=profileAt(profileId)
         let power=0,target=null,stage='',pressureMode='sensor',puckTarget=null,puck=null,flow=null,drop=null
         if(start!==null){
           const dt=(t-start-elapsed)/1000
@@ -141,9 +145,10 @@
       const d=JSON.parse(data)
       if(d.cmd==='tare')g=0
       if(d.cmd==='start'){
+        if(d.index===8&&(!d.calAck||Math.abs(g)>.3))return
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=0
-        estimates=!!profiles[profileId]?.steps.some(s=>s.mode==='fixed'||s.mode==='dynamic')
+        estimates=!!profileAt(profileId)?.steps.some(s=>s.mode==='fixed'||s.mode==='dynamic')
         record(0,p,0,g)
       }
       if(d.cmd==='set'){manual=d.power;if(!manual)halt('stop')}

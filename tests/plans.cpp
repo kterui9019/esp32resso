@@ -1,7 +1,38 @@
 #include "../src/plans.h"
 #include <cassert>
 #include <cstdio>
+static void builtIn() {
+  Plans p{};
+  p.defaults();
+  assert(!p.byId(-2) && !p.byId(-1) && !p.byId(4) && !p.byId(7) && !p.byId(9));
+  const auto* cal = p.byId(8);
+  assert(cal && cal->calibration && p.allowed(*cal));
+  assert(p.indexOf(cal)==8 && p.indexOf(nullptr)==-1 && p.indexOf(p.byId(3))==3);
+  DynamicJsonDocument doc(24000);
+  p.writeResponse(doc);
+  assert(!doc.overflowed() && doc["profiles"].size()==4);
+  auto builtin = doc["calibrationProfile"];
+  assert(builtin["calibration"]==true && builtin["steps"].size()==7);
+  assert(builtin["steps"][6]["bar"]==false && builtin["steps"][6]["value"]==100);
+  DynamicJsonDocument cmd(4096);
+  cmd["op"]="save"; cmd["i"]=4; cmd["rev"]=p.rev; cmd["p"]=builtin;
+  assert(!p.change(cmd.as<JsonVariantConst>()));
+  cmd["i"]=8; cmd["p"]=doc["profiles"][0];
+  assert(!p.change(cmd.as<JsonVariantConst>()));
+  cmd["op"]="erase";
+  assert(!p.change(cmd.as<JsonVariantConst>()));
+  // Even if more than one legacy copy exists, free every such slot.
+  auto a=doc["profiles"].as<JsonArray>();
+  assert(a.add(builtin) && a.add(builtin));
+  Plans migrated{};
+  assert(migrated.read(doc.as<JsonVariantConst>()));
+  assert(migrated.count==4 && migrated.rev==p.rev+1);
+  doc.clear(); migrated.write(doc);
+  assert(!doc.containsKey("calibrationProfile") && doc["profiles"].size()==4);
+  assert(p.read(doc.as<JsonVariantConst>()) && p.rev==migrated.rev && p.byId(8)==cal);
+}
 int main() {
+  builtIn();
   Plans p = {};
   p.defaults();
   DynamicJsonDocument doc(24000);
@@ -42,5 +73,8 @@ int main() {
   doc.clear();
   p.write(doc);
   assert(!doc.overflowed());
+  assert(p.byId(7)==&p.items[7] && p.byId(8)->calibration);
+  doc.clear(); p.writeResponse(doc);
+  assert(!doc.overflowed() && doc["profiles"].size()==8 && doc["calibrationProfile"]["calibration"]==true);
   printf("profiles passed, max JSON %zu bytes\n", measureJson(doc));
 }

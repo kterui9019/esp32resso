@@ -320,7 +320,7 @@ void process(float volts) {
     msg["token"] = token;
     msg["rev"] = plans.rev;
     // UI only. Send the active profile/phase to every viewer.
-    msg["profileId"] = pump.profile ? (int)(pump.profile - plans.items) : -1;
+    msg["profileId"] = plans.indexOf(pump.profile);
     msg["phaseId"] = pump.profile ? pump.index : -1;
     msg["stage"] = pump.profile ? pump.profile->steps[pump.index].name : pump.running() ? "手動" : "";
     if (pump.profile) {
@@ -388,9 +388,10 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
   } else if (d["cmd"] == "start" && id && canStart(now) && d["rev"] == plans.rev &&
              d["index"].is<int>() && d["power"].is<int>()) {
     int i = d["index"], power = d["power"];
-    if (i < -1 || i >= plans.count || power < 0 || power > 100 || (i < 0 && !power)) return;
-    if (i >= 0) {
-      const auto& p = plans.items[i];
+    const auto* selected = plans.byId(i);
+    if ((!selected && i != -1) || power < 0 || power > 100 || (!selected && !power)) return;
+    if (selected) {
+      const auto& p = *selected;
       if (p.calibration && (!d["calAck"].is<bool>() || !d["calAck"].as<bool>())) return;
       if (!plans.allowed(p) || ((p.calibration || p.corrected()) && d["v"] != 4)) return;
       float goal = p.steps[p.count - 1].weight;
@@ -406,14 +407,14 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.kp = plans.kp;
     pump.ki = plans.ki;
     pump.hydraulics = plans.hydraulics;
-    pump.begin(id, now, i < 0 ? nullptr : &plans.items[i], power, pressure);
+    pump.begin(id, now, selected, power, pressure);
     if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
     logbook.calibration = pump.profile && pump.profile->calibration;
     logbook.corrected = pump.profile && pump.profile->corrected();
     shot.begin(now);
     logbook.used = 0;
-    strcpy(logbook.name, i < 0 ? "手動" : plans.items[i].name);
+    strcpy(logbook.name, selected ? selected->name : "手動");
     record(now);
   }
 }
@@ -449,7 +450,7 @@ void routes() {
     DynamicJsonDocument doc(24000);
     {
       Lock lock;
-      plans.write(doc);
+      plans.writeResponse(doc);
     }
     if (doc.overflowed()) return r->send(503);
     auto out = r->beginResponseStream("application/json");

@@ -175,8 +175,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <label>固定補正（bar）<input type="number" min="0.1" max="10" step="any" id="fixed" placeholder="未設定"></label>
 <p>固定補正だけなら、この値だけ入力して保存できます。空欄で無効になります。</p>
 <h3>1　空流しの記録</h3>
-<p>ポルタフィルターなしで測定する専用プロファイルです。実測目標 4〜6.5 bar の6段階と出力100%を各8秒。作成だけではポンプは動きません。</p>
-<button id="makeCal">校正プロファイルを追加</button>
+<p>「抽出」画面で「バルブ校正」を選べます。ポルタフィルターなしで、実測目標 4〜6.5 bar の6段階と出力100%を各8秒。</p>
 <p>「抽出」から校正後、この画面で履歴を選んでください。解析には完了した専用記録が必要です。</p>
 <div class="row"><select aria-label="解析するショット" id="calShot"></select><button id="calRefresh">更新</button></div>
 <div class="grid"><button id="fitValve">空流しを解析</button><button id="fitLoad">負荷を解析</button></div>
@@ -228,10 +227,10 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <script>
 const $=id=>document.getElementById(id)
 let points=[],stored=[],lastId,selected,lastUpdate=0
-let screen='brew',preview=false,trace=[],base=0,phaseKey='',plotStamp=0
+let screen='brew',preview=false,trace=[],holdUntil=0,phaseKey='',plotStamp=0
 function go(name){
   if(name!=='brew')$('calAck').checked=false
-  if(name==='recipes'&&screen!==name&&!dirty&&current()&&$('editPick').value!==$('mode').value){
+  if(name==='recipes'&&screen!==name&&!dirty&&current()&&!current().calibration&&$('editPick').value!==$('mode').value){
     $('editPick').value=$('mode').value;edit()
   }
   screen=name
@@ -296,18 +295,19 @@ function plannedRows(p){
 function redraw(){
  const end=points.at(-1)?.[0]||0,p=current()
  if(screen==='brew'){
-  const during=!!(frame?.owner||frame?.post),plan=preview&&p&&!during
-  $('targetKey').hidden=!during||!trace.some(a=>a[4]!=null)
+  const plan=preview&&p&&!frame?.owner&&!frame?.post
+  const showingShot=!plan&&trace.length>0
+  $('targetKey').hidden=!showingShot||!trace.some(a=>a[4]!=null)
   $('massKey').hidden=!!plan
-  $('puckKey').hidden=plan?!p.steps.some(s=>s.mode==='fixed'||s.mode==='dynamic'):!during||!trace.some(a=>a[5]!=null)
+  $('puckKey').hidden=plan?!p.steps.some(s=>s.mode==='fixed'||s.mode==='dynamic'):!showingShot||!trace.some(a=>a[5]!=null)
   $('puckKey').textContent=plan?'パック圧目標':'推定パック圧'
   if(plan){
     const rows=plannedRows(p)
     $('scopeLabel').textContent='目標曲線 · 上限時間で表示'
     draw('live',rows,0,rows.at(-1)[0],true)
-  }else if(during){
-    const right=Math.min(125000,Math.max(30000,Math.ceil((end-base+1)/15000)*15000))
-    $('scopeLabel').textContent='抽出経過 · 秒'
+  }else if(showingShot){
+    const right=Math.min(125000,Math.max(30000,Math.ceil((trace.at(-1)[0]+1)/15000)*15000))
+    $('scopeLabel').textContent=frame?.owner?'抽出経過 · 秒':'前回の抽出 · 秒'
     draw('live',trace,0,right)
   }else{
     $('scopeLabel').textContent='直近 60 秒'
@@ -647,8 +647,6 @@ function loadModel(){
   $('hydroState').textContent=[h.fixed?'固定 '+num(h.fixed)+' bar':'',h.pLoad?'動的利用可':h.pMax?'空流し済み':''].filter(Boolean).join(' · ')||'未校正'
   for(const k of ['fixed',...calKeys])$(k).value=h[k]||''
   $('example').hidden=cfg.profiles.length>=8||!(h.fixed||h.pLoad)
-  $('makeCal').disabled=cfg.profiles.length>=8||cfg.profiles.some(p=>p.calibration)
-  $('makeCal').textContent=cfg.profiles.some(p=>p.calibration)?'校正プロファイル追加済み':cfg.profiles.length>=8?'プロファイルの空きが必要です':'校正プロファイルを追加'
   $('fitRows').replaceChildren();$('fitNotice').textContent=''
   showModel()
 }
@@ -696,26 +694,20 @@ $('fitLoad').onclick=()=>fit(true)
 async function saveModel(op){
   try{
     if(dirty&&!confirm('プロファイル編集中の変更は破棄されます。続けますか？'))return
-    let index,body={v:4,op:'hydraulics',rev:cfg.rev}
-    if(op==='make'){
-      index=cfg.profiles.length
-      const steps=Array.from({length:7},(_,i)=>({name:i===6?'最大出力':'測定 '+(i+1),bar:i<6,ramp:false,value:i===6?100:4+.5*i,ms:8000,weight:0,until:0}))
-      body={v:4,op:'save',i:index,rev:cfg.rev,p:{name:'バルブ校正',calibration:true,steps}}
-    }else{
-      if(op==='clear'&&!confirm('保存済みの補正値をすべて解除しますか？ 補正を使うプロファイルは再校正まで開始できません。'))return
-      body.hydraulics=op==='clear'?{}:candidate()
-      if(op!=='clear'&&modelIssue(body.hydraulics))throw Error(modelIssue(body.hydraulics))
-    }
+    if(op==='clear'&&!confirm('保存済みの補正値をすべて解除しますか？ 補正を使うプロファイルは再校正まで開始できません。'))return
+    const body={v:4,op:'hydraulics',rev:cfg.rev,hydraulics:op==='clear'?{}:candidate()}
+    if(op!=='clear'&&modelIssue(body.hydraulics))throw Error(modelIssue(body.hydraulics))
     await api('/plans',{method:'POST',body:new URLSearchParams({change:JSON.stringify(body)})})
-    await load(index)
-    $('hydroMsg').textContent=op==='make'?'追加しました。抽出画面で選択できます。':op==='clear'?'補正値を解除しました。':'補正値を保存しました。'
+    await load()
+    $('hydroMsg').textContent=op==='clear'?'補正値を解除しました。':'補正値を保存しました。'
   }catch(e){$('hydroMsg').textContent=e.message}
 }
-$('makeCal').onclick=()=>saveModel('make')
 $('saveHydro').onclick=()=>saveModel('save')
 $('clearHydro').onclick=()=>saveModel('clear')
 
-const current=()=>cfg?.profiles[+$('mode').value]
+const calibrationId=8 // reserved outside the eight editable slots
+const profileAt=i=>i===calibrationId?cfg?.calibrationProfile:cfg?.profiles[i]
+const current=()=>profileAt(+$('mode').value)
 function send(cmd,extra={}){
   if(!ws||ws.readyState!==1||(!fresh()&&cmd!=='stop'))return
   ws.send(JSON.stringify({cmd,t:frame?.t,token:frame?.token,...extra}))
@@ -732,7 +724,7 @@ function dashboard(f,run,own,manual,p,w){
  $('picked').textContent=p?.name||(manual?'手動':'読み込み中…')
  $('recipeInfo').hidden=!p
  $('switchView').hidden=busy||!!f.post
- $('switchView').textContent=preview?'実測に戻る':'目標を見る'
+ $('switchView').textContent=preview?(trace.length?'前回の抽出に戻る':'実測に戻る'):'目標を見る'
  $('goal').textContent=w?'目標 '+w+' g':''
  $('progress').hidden=!w
  $('progress').firstElementChild.style.width=(w?Math.min(100,Math.max(0,(f.g||0)*100/w)):0)+'%'
@@ -807,7 +799,14 @@ $('start').onclick=()=>{
   preview=false;send('start',{v:4,calAck:$('calAck').checked,index:+$('mode').value,power:+$('speed').value,rev:cfg.rev})
   requested=Date.now();$('status').textContent='';render()
 }
-$('stop').onclick=()=>{if($('stop').disabled)return;send('stop');requested=0;$('speed').value=0;render()}
+$('stop').onclick=()=>{
+  if($('stop').disabled)return
+  send('stop')
+  // Ignore in-flight samples after a click. Resume plotting if the pump
+  // still reports running after a second; freezing is not a stop signal.
+  if(frame?.owner)holdUntil=performance.now()+1000
+  requested=0;$('speed').value=0;render()
+}
 $('tare').onclick=()=>send('tare')
 function addStage(s={name:'抽出',bar:true,value:9,ms:25000}){
   if($('steps').childElementCount>=8)return
@@ -863,8 +862,10 @@ async function load(index){
     cfg=data;$('calAck').checked=false;loadModel()
     $('mode').replaceChildren(new Option('手動','-1'));$('editPick').replaceChildren()
     cfg.profiles.forEach((p,i)=>{for(const id of ['mode','editPick'])$(id).add(new Option(p.name,i))})
+    if(cfg.calibrationProfile)$('mode').add(new Option(cfg.calibrationProfile.name,calibrationId))
     if(cfg.profiles.length<8)$('editPick').add(new Option('＋ 新規作成',cfg.profiles.length))
-    if(cfg.profiles[mode]){$('mode').value=mode;$('editPick').value=mode}
+    if(profileAt(mode))$('mode').value=mode
+    if(cfg.profiles[mode])$('editPick').value=mode
     for(const key of ['kp','ki','drip'])$(key).value=cfg[key]
     phaseKey='';edit();render();redraw()
   } catch(e){$('status').textContent=e.message;render()}
@@ -903,14 +904,17 @@ function connect(){
     const f=JSON.parse(e.data)
     if(f.client){me=f.client;return}
     if(f.owner)requested=0
-    if(frame?.owner&&!f.owner)$('speed').value=0
+    const justStopped=frame?.owner&&!f.owner
+    if(justStopped)$('speed').value=0
     if(f.owner && !frame?.owner){
-      base=f.t-f.elapsed;trace=[];preview=false
+      holdUntil=0;trace=[];preview=false
       if(screen!=='brew')go('brew')
     }
-    if(f.owner&&Number.isInteger(f.profileId)&&(f.profileId===-1||cfg?.profiles[f.profileId]))$('mode').value=f.profileId
-    if(f.post&&!frame?.rec){base=f.t-f.elapsed;trace=[]}
-    if(f.rec)trace.push([f.t-base,f.p,f.power,f.g,f.target,f.puck])
+    if(f.owner&&Number.isInteger(f.profileId)&&(f.profileId===-1||profileAt(f.profileId)))$('mode').value=f.profileId
+    // Post-shot logging continues on the ESP32. Keep both plotted samples
+    // and their time axis independent of that log and the live diagnostics.
+    if(f.owner&&performance.now()>=holdUntil)
+      trace.push([f.elapsed,f.p,f.power,f.g,f.target,f.puck])
     frame=f;lastUpdate=Date.now()
     const {t,p,rec,err,id}=f
     if(points.length&&t<points[points.length-1][0]){points=[];masses=[]}
@@ -942,13 +946,13 @@ function connect(){
     $('estimates').hidden=!f.owner||f.puckTarget==null
     $('puck').textContent=num(f.puck);$('loss').textContent=num(f.drop);$('flow').textContent=num(f.flow)
     const prior=trace.length>1?trace[Math.max(0,trace.length-21)]:null
-    const span=prior?f.t-base-prior[0]:0
+    const span=prior?f.elapsed-prior[0]:0
     $('cupFlow').textContent=num(prior&&span>=800&&span<=1300&&prior[3]!=null&&f.g!=null?(f.g-prior[3])*1000/span:null)
     $('stage').textContent=(f.stage||(f.post?'停止後の記録':f.startState==='pressure'?'圧力待ち':'待機中'))+(f.puckTarget!=null?' · パック目標 '+num(f.puckTarget,1)+' bar':f.target!=null?' · '+f.target.toFixed(1)+' bar':'')
     storageState(f)
     if(id!==lastId){lastId=id;list()}
     render()
-    if(screen==='brew'&&performance.now()-plotStamp>70){plotStamp=performance.now();redraw()}
+    if(screen==='brew'&&(justStopped||((f.owner||!trace.length)&&performance.now()-plotStamp>70))){plotStamp=performance.now();redraw()}
   }
   ws.onclose=()=>{
     clearInterval(timer);me=requested=0;frame=null
@@ -956,7 +960,7 @@ function connect(){
     $('estimates').hidden=true
     $('state').textContent='再接続中…';$('stage').textContent='状態不明'
     for(const id of ['value','power','grams','sync','ble','zBrief','zInfo','instant','mean','volts','pBrief'])$(id).textContent='—'
-    $('useGram').hidden=true;lastId=undefined;lastStorage='';points=[];trace=[];masses=[];preview=false;phaseKey='';render();redraw();setTimeout(connect,1000)
+    $('useGram').hidden=true;lastId=undefined;lastStorage='';points=[];masses=[];preview=false;phaseKey='';render();redraw();setTimeout(connect,1000)
   }
 }
 addEventListener('pagehide',()=>{if(requested||me&&frame?.owner===me)send('stop');ws?.close()})
