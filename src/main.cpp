@@ -119,11 +119,14 @@ void loadStorage() {
 void loadPlans() {
   plans.defaults();
   if (!mounted) return;
-  if (!SPIFFS.exists("/plans.json") && SPIFFS.exists("/plans.bak"))
-    SPIFFS.rename("/plans.bak", "/plans.json");
-  if (!SPIFFS.exists("/plans.json")) return;
+  if (!SPIFFS.exists("/plans4.json") && SPIFFS.exists("/plans4.bak"))
+    SPIFFS.rename("/plans4.bak", "/plans4.json");
+  // Keep v3 plans untouched: older firmware cannot interpret compensated targets.
+  const char* path = SPIFFS.exists("/plans4.json") ? "/plans4.json" :
+                     SPIFFS.exists("/plans.json") ? "/plans.json" : "/plans.bak";
+  if (!SPIFFS.exists(path)) return;
   DynamicJsonDocument doc(24000);
-  File f = SPIFFS.open("/plans.json", "r");
+  File f = SPIFFS.open(path, "r");
   if (!f || deserializeJson(doc, f) || !plans.read(doc.as<JsonVariantConst>())) {
     plans.kp = 8;
     plans.ki = 3;
@@ -136,19 +139,19 @@ bool savePlans(const Plans& next) {
   DynamicJsonDocument doc(24000);
   next.write(doc);
   if (doc.overflowed()) return false;
-  File f = SPIFFS.open("/plans.tmp", "w");
+  File f = SPIFFS.open("/plans4.tmp", "w");
   if (!f || serializeJson(doc, f) != measureJson(doc)) return false;
   f.close();
-  f = SPIFFS.open("/plans.tmp", "r");
+  f = SPIFFS.open("/plans4.tmp", "r");
   if (!f || f.size() != measureJson(doc)) return false;
   f.close();
-  SPIFFS.remove("/plans.bak");
-  if (SPIFFS.exists("/plans.json") && !SPIFFS.rename("/plans.json", "/plans.bak")) return false;
-  if (!SPIFFS.rename("/plans.tmp", "/plans.json")) {
-    SPIFFS.rename("/plans.bak", "/plans.json");
+  SPIFFS.remove("/plans4.bak");
+  if (SPIFFS.exists("/plans4.json") && !SPIFFS.rename("/plans4.json", "/plans4.bak")) return false;
+  if (!SPIFFS.rename("/plans4.tmp", "/plans4.json")) {
+    SPIFFS.rename("/plans4.bak", "/plans4.json");
     return false;
   }
-  SPIFFS.remove("/plans.bak");
+  SPIFFS.remove("/plans4.bak");
   return true;
 }
 
@@ -183,10 +186,15 @@ void record(uint32_t now){
   if (!shot.active || logbook.held()) return;
   const bool end=shot.due(now,pump.running(),stoppedAt,pressure);
   constexpr size_t limit=sizeof(logbook.rows)/sizeof(logbook.rows[0]);
-  if(logbook.used<limit){
+  if(logbook.used<limit && (!logbook.used || now-shot.start > logbook.rows[logbook.used-1].ms)){
+    const auto tenths=[](float v)->uint8_t {
+      return isfinite(v) && v>=0 && v<25.45f ? lroundf(v*10) : 255;
+    };
     logbook.rows[logbook.used++]={now-shot.start,
       (int16_t)(isfinite(pressure)?lroundf(pressure*1000):-1),
-      (int16_t)(isfinite(grams)?lroundf(grams*10):INT16_MIN),(uint8_t)pump.output};
+      (int16_t)(isfinite(grams)?lroundf(grams*10):INT16_MIN),(uint8_t)pump.output,
+      tenths(pump.running()?pump.puck:NAN), tenths(pump.running()?pump.flow:NAN),
+      tenths(pump.running()?pump.puckTarget:NAN)};
   }
   if(!pump.running() && (end || logbook.used==limit)) flushShot();
 }
@@ -233,7 +241,7 @@ bool canStart(uint32_t now) {
   return startState(now,dimmer::hz()) == StartState::Ready;
 }
 void process(float volts) {
-  static StaticJsonDocument<1536> msg;
+  static StaticJsonDocument<2048> msg;
   msg.clear();
   {
     Lock lock;
@@ -312,13 +320,21 @@ void process(float volts) {
     msg["token"] = token;
     msg["rev"] = plans.rev;
     // UI only. Send the active profile/phase to every viewer.
-    msg["profileId"] = pump.profile ? (int)(pump.profile - plans.items) : -1;
+    msg["profileId"] = plans.indexOf(pump.profile);
     msg["phaseId"] = pump.profile ? pump.index : -1;
     msg["stage"] = pump.profile ? pump.profile->steps[pump.index].name : pump.running() ? "手動" : "";
-    if (pump.profile && pump.profile->steps[pump.index].pressure) msg["target"] = pump.target;
+    if (pump.profile) {
+      const auto& step = pump.profile->steps[pump.index];
+      msg["pressureMode"] = modeName(step.mode);
+      if (step.pressure) msg["target"] = pump.target;
+      if (isfinite(pump.flow)) msg["flow"] = pump.flow;
+      if (isfinite(pump.puck)) msg["puck"] = pump.puck;
+      if (isfinite(pump.drop)) msg["drop"] = pump.drop;
+      if (isfinite(pump.puckTarget)) msg["puckTarget"] = pump.puckTarget;
+    }
   }
   if (live.count() && live.availableForWriteAll()) {
-    char buf[960];
+    char buf[1280];
     size_t n = serializeJson(msg, buf, sizeof buf);
     if (n < sizeof buf) live.textAll(buf, n);
   }
@@ -372,13 +388,17 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
   } else if (d["cmd"] == "start" && id && canStart(now) && d["rev"] == plans.rev &&
              d["index"].is<int>() && d["power"].is<int>()) {
     int i = d["index"], power = d["power"];
-    if (i < -1 || i >= plans.count || power < 0 || power > 100 || (i < 0 && !power)) return;
-    if (i >= 0) {
-      const auto& p = plans.items[i];
+    const auto* selected = plans.byId(i);
+    if ((!selected && i != -1) || power < 0 || power > 100 || (!selected && !power)) return;
+    if (selected) {
+      const auto& p = *selected;
+      if (p.calibration && (!d["calAck"].is<bool>() || !d["calAck"].as<bool>())) return;
+      if (!plans.allowed(p) || ((p.calibration || p.corrected()) && d["v"] != 4)) return;
       float goal = p.steps[p.count - 1].weight;
       auto reading = scale::get();
       float w = reading.weight(millis());
-      if (goal > 0 && (reading.error || goal <= plans.drip + .5f || !isfinite(w) || fabsf(w) > .3f))
+      if ((p.calibration || goal > 0) && (reading.error || !isfinite(w) || fabsf(w) > .3f ||
+          (goal > 0 && goal <= plans.drip + .5f)))
         return;
     }
     if (!dimmer::set(0, true)) return;
@@ -386,11 +406,15 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.correction = plans.drip;
     pump.kp = plans.kp;
     pump.ki = plans.ki;
-    pump.begin(id, now, i < 0 ? nullptr : &plans.items[i], power, pressure);
+    pump.hydraulics = plans.hydraulics;
+    pump.begin(id, now, selected, power, pressure);
+    if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
+    logbook.calibration = pump.profile && pump.profile->calibration;
+    logbook.corrected = pump.profile && pump.profile->corrected();
     shot.begin(now);
     logbook.used = 0;
-    strcpy(logbook.name, i < 0 ? "手動" : plans.items[i].name);
+    strcpy(logbook.name, selected ? selected->name : "手動");
     record(now);
   }
 }
@@ -401,7 +425,7 @@ void routes() {
     scale::Status link;
     auto d = scale::get(&link);
     StaticJsonDocument<768> info;
-    info["version"] = "DOT 3.4";
+    info["version"] = "DOT 4.0";
     info["stage"] = link.stage;
     info["scans"] = link.scans;
     info["devices"] = link.devices;
@@ -426,7 +450,7 @@ void routes() {
     DynamicJsonDocument doc(24000);
     {
       Lock lock;
-      plans.write(doc);
+      plans.writeResponse(doc);
     }
     if (doc.overflowed()) return r->send(503);
     auto out = r->beginResponseStream("application/json");
@@ -442,6 +466,9 @@ void routes() {
     if (!mounted || pump.running() || shot.active) return r->send(409);
     static Plans next;
     next = plans;
+    // An old editor would silently strip mode and calibration on a save.
+    if ((doc["op"] == "save" || doc["op"] == "hydraulics") && doc["v"] != 4)
+      return r->send(409);
     if (!next.change(doc.as<JsonVariantConst>())) return r->send(422);
     if (!savePlans(next)) return r->send(500);
     plans = next;
@@ -593,7 +620,7 @@ void setup() {
   routes();
   if (xTaskCreatePinnedToCore(scale::task, "timemore", 7168, nullptr, 1, nullptr, 0) != pdPASS)
     scale::stage("memory", true);
-  Serial.printf("ECP3220J Step 3 + DOT v3.4 | timer %s | pump OFF\n", timerOK ? "OK" : "FAIL");
+  Serial.printf("ECP3220J Step 3 + DOT v4.0 | timer %s | pump OFF\n", timerOK ? "OK" : "FAIL");
 }
 void loop() {
   static uint32_t last = 0, cleaned = 0;

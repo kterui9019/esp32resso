@@ -81,7 +81,7 @@ int main() {
     c.update(start + t, 1, 1, true);
     assert(c.running() == (t < 120000));
   }
-  Profile profile = {"test", 2, {{"a", true, false, 9, 500, 0, 0}, {"b", true, true, 6, 1000, 0, 0}}};
+  Profile profile = {"test", 2, {{"a", true, false, 9, 500, 0, 0, Basis::Sensor}, {"b", true, true, 6, 1000, 0, 0, Basis::Sensor}}, false};
   c.begin(1, 0, &profile, 0, 0);
   for (int t = 50; t <= 1500; t += 50) {
     c.update(t, 1, 1, true);

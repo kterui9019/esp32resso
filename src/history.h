@@ -15,13 +15,14 @@ struct Sample {
   uint32_t ms;
   int16_t mbar, weight;
   uint8_t power;
+  uint8_t puck, flow, goal; // tenths, 255 = unavailable, fits existing alignment
 };
 struct Archive {
   Sample rows[2700];
   size_t used=0;
   char name[65]={},reason[20]={};
   float weight=NAN;
-  bool partial=false;
+  bool partial=false, calibration=false, corrected=false;
   uint32_t key=0;
   Result status=None;
   bool held() const { return status>=Mount && used>0; }
@@ -41,12 +42,14 @@ struct Archive {
   Result encode(Sink& sink,size_t from,size_t end,size_t& bytes) const {
     if(from>=end || end>used) return Empty;
     StaticJsonDocument<448> doc;
+    if(calibration) doc["calibration"]=true;
+    if(corrected) doc["estimates"]=true;
     doc["final_g"]=weight;
     doc["name"]=name;
     doc["stop"]=reason;
     doc["partial"]=partial;
     doc["count"]=used;
-    char header[320];
+    char header[384];
     size_t n=serializeJson(doc,header,sizeof header);
     if(doc.overflowed() || n<2 || n+13>=sizeof header || header[n-1]!='}') return Encode;
     memcpy(header+n-1,",\"samples\":[",12);
@@ -57,11 +60,19 @@ struct Archive {
     size_t have=0;
     for(size_t i=from;i<end;i++){
       const auto& s=rows[i];
-      char text[64], p[18]="null", g[18]="null";
+      char text[96], p[18]="null", g[18]="null";
       if(s.weight!=INT16_MIN) snprintf(g,sizeof g,"%.1f",s.weight*.1);
       if(s.mbar>=0) snprintf(p,sizeof p,"%.3f",s.mbar*.001);
-      int len=snprintf(text,sizeof text,"%s[%lu,%s,%u,%s]%s",i==from?"":",",
-          (unsigned long)s.ms,p,(unsigned)s.power,g,i+1==end?"]}":"");
+      char tail[32]={};
+      if(corrected){
+        char v[3][8]={"null","null","null"};
+        const uint8_t values[]={s.goal,s.puck,s.flow};
+        for(int k=0;k<3;k++)
+          if(values[k]!=255) snprintf(v[k],sizeof v[k],"%.1f",values[k]*.1);
+        snprintf(tail,sizeof tail,",%s,%s,%s",v[0],v[1],v[2]);
+      }
+      int len=snprintf(text,sizeof text,"%s[%lu,%s,%u,%s%s]%s",i==from?"":",",
+          (unsigned long)s.ms,p,(unsigned)s.power,g,tail,i+1==end?"]}":"");
       if(len<=0 || (size_t)len>=sizeof text) return Encode;
       if(have+len>sizeof buf){
         if(sink.write(buf,have)!=have) return Write;

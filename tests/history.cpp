@@ -34,8 +34,8 @@ int main(){
   FakeFS fs;
   auto save=[&](){return a.save(fs,true,"/t1.tmp","/s1.json");};
   strcpy(a.name,"テスト \"9 bar\"");
-  for(unsigned i=0;i<2700;++i)a.rows[a.used++]={i*50,880,820,0};
-  a.rows[0]={0,-1,INT16_MIN,100};
+  for(unsigned i=0;i<2700;++i)a.rows[a.used++]={i*50,880,820,0,255,255,255};
+  a.rows[0]={0,-1,INT16_MIN,100,255,255,255};
   a.finish(82,"stop",false,7);
   assert(a.save(fs,false,"tmp","out")==Mount && a.held());
   for(Result fault: {Open,Write,Verify,Rename}){
@@ -62,8 +62,16 @@ int main(){
   std::string old=fs.saved;
   assert(save()==Conflict && a.held() && fs.saved==old);
   a.release();assert(!a.held());
-  a.rows[0]={0,880,INT16_MIN,0};a.used=1;a.finish(NAN,"partial",true,123);
+  a.rows[0]={0,880,INT16_MIN,0,255,255,255};a.used=1;a.finish(NAN,"partial",true,123);
   fs.saved.clear();assert(save()==Saved);
   assert(!deserializeJson(d,fs.saved) && d["partial"]==true && d["final_g"].isNull());
+  a.corrected=true;
+  a.rows[0]={100,6820,18,49,19,12,20}; a.rows[1]={150,7000,20,0,255,255,255};
+  a.used=2; a.finish(2,"done",false,456); fs.saved.clear(); assert(save()==Saved);
+  assert(!deserializeJson(d,fs.saved) && d["estimates"]==true);
+  assert(d["samples"][0].size()==7 && d["samples"][0][4]==2);
+  assert(fabs(d["samples"][0][5].as<float>()-1.9f)<.001f && d["samples"][1][5].isNull());
+  a.calibration=true; a.corrected=false; fs.saved.clear(); assert(save()==Saved);
+  assert(!deserializeJson(d,fs.saved) && d["calibration"]==true && d["samples"][0].size()==4);
   puts("History OK: 2700 samples, partial capture, fault injection, RAM recovery, retry and ID collision");
 }
