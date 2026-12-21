@@ -1,0 +1,117 @@
+#include "../src/hydraulics.h"
+#include <cassert>
+#include <cstdio>
+#include <initializer_list>
+
+static Hydraulics sample() {
+  Hydraulics h;
+  h.fixed = 5;
+  h.p1 = 5;
+  h.q1 = 1.19f;
+  h.p2 = 6;
+  h.q2 = 2.90f;
+  h.pMax = 6.6f;
+  h.qMax = 4.45f;
+  // Illustrative phase commands and load measurement, not machine defaults.
+  h.u1 = 48;
+  h.u2 = 70;
+  h.pLoad = 12;
+  h.qLoad = 1.75f;
+  return h;
+}
+static void near(float x, float expected) { assert(fabsf(x - expected) < 1e-5f); }
+
+int main() {
+  Hydraulics empty;
+  assert(!empty.fixedValid() && !empty.valveValid() && !empty.dynamicValid());
+  assert(isnan(empty.flow(50, 5)) && isnan(empty.offset(2)));
+  for (float f : {0.1f, 10.f}) {
+    empty.fixed = f;
+    assert(empty.fixedValid() && !empty.dynamicValid());
+  }
+  const Hydraulics h = sample();
+  assert(h.fixedValid() && h.valveValid() && h.dynamicValid());
+  near(h.offset(0), 5 - 1.19f / 1.71f);
+  near(h.offset(h.q1), h.p1);
+  near(h.offset(h.q2), h.p2);
+  near(h.offset((h.q1 + h.q2) / 2), 5.5f);
+  near(h.offset(h.qMax), h.pMax);
+  near(h.offset(100), h.pMax);
+
+  // Reproduce all four flow measurements and interpolate each segment.
+  near(h.flow(0, 5), 0);
+  near(h.flow(h.u1, h.p1), h.q1);
+  near(h.flow(h.u2, h.p2), h.q2);
+  near(h.flow(100, h.pMax), h.qMax);
+  near(h.flow(100, h.pLoad), h.qLoad);
+  near(h.flow(h.u1 / 2, h.p1), h.q1 / 2);
+  near(h.flow(59, 6.6f), (1.19f / 5.25f + 2.90f / 4.75f) * 0.5f * 4.45f);
+  near(h.flow(85, 12), (2.90f / 4.75f + 1) * 0.5f * 1.75f);
+  near(h.flow(100, 0), 5.25f);
+  near(h.flow(100, 14), 1.75f);
+  for (int u = 0; u <= 100; ++u) {
+    for (int i = 0; i <= 140; ++i) {
+      const float p = i / 10.f;
+      const float q = h.flow(u, p);
+      assert(q >= 0 && q <= 5.25001f);
+      if (u) assert(q >= h.flow(u - 1, p));
+      if (i) assert(q <= h.flow(u, (i - 1) / 10.f));
+    }
+  }
+
+  for (float f : {NAN, INFINITY, -INFINITY, -1.f}) {
+    assert(isnan(h.flow(f, 6)) && isnan(h.flow(50, f)) && isnan(h.offset(f)));
+    Hydraulics x = h;
+    x.fixed = f;
+    assert(!x.fixedValid() && x.dynamicValid());
+    for (auto field : {&Hydraulics::p1, &Hydraulics::p2, &Hydraulics::q1, &Hydraulics::q2,
+                       &Hydraulics::pMax, &Hydraulics::qMax, &Hydraulics::u1, &Hydraulics::u2,
+                       &Hydraulics::pLoad, &Hydraulics::qLoad}) {
+      x = h;
+      x.*field = f;
+      assert(!x.dynamicValid() && isnan(x.flow(50, 6)));
+    }
+  }
+  assert(isnan(h.flow(101, 5)));
+  Hydraulics x = h;
+  x.fixed = 10.1f;
+  assert(!x.fixedValid());
+  x.fixed = 0.09f;
+  assert(!x.fixedValid());
+  const auto badValve = [&](float Hydraulics::*field, float value) {
+    Hydraulics v = h;
+    v.*field = value;
+    assert(!v.valveValid() && !v.dynamicValid() && isnan(v.offset(2)));
+  };
+  badValve(&Hydraulics::q1, 0);
+  badValve(&Hydraulics::q2, 1.6f);
+  badValve(&Hydraulics::p2, 5.25f);
+  badValve(&Hydraulics::pMax, 5.9f);
+  badValve(&Hydraulics::pMax, 10.1f);
+  badValve(&Hydraulics::qMax, 2.8f);
+  badValve(&Hydraulics::qMax, 15.1f);
+  badValve(&Hydraulics::p1, 2);  // intercept < 1
+  x = h;
+  x.p2 = x.pMax = 7;
+  x.q2 = x.q1 + .5f;
+  assert(!x.valveValid());  // slope > 3
+  x = h;
+  x.q2 = x.qMax = 15;
+  x.p2 = x.p1 + .3f;
+  assert(!x.valveValid());  // slope < .05
+
+  const auto badPump = [&](float Hydraulics::*field, float value) {
+    Hydraulics v = h;
+    v.*field = value;
+    assert(v.valveValid() && !v.dynamicValid() && isnan(v.flow(50, 6)));
+  };
+  badPump(&Hydraulics::pLoad, 0);
+  badPump(&Hydraulics::pLoad, 7.5f);
+  badPump(&Hydraulics::pLoad, 13.1f);
+  badPump(&Hydraulics::qLoad, 0);
+  badPump(&Hydraulics::qLoad, h.qMax);
+  badPump(&Hydraulics::u1, 0);
+  badPump(&Hydraulics::u2, h.u1);
+  badPump(&Hydraulics::u2, 100);
+  puts("Hydraulics: bounds, faults, valve fit and delivery model OK");
+}

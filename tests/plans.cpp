@@ -34,7 +34,7 @@ int main() {
     memset(v.name, 'x', 64);
     v.name[64] = 0;
     for (auto& s : v.steps) {
-      s = Stage{"a", true, true, 8, 3000, 0, 0};
+      s = Stage{"a", true, true, 8, 3000, 0, 0, Basis::Sensor};
       memset(s.name, 'a', 48);
       s.name[48] = 0;
     }

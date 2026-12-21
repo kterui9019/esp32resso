@@ -1,0 +1,154 @@
+// Offline fixture. Settings and history live for this page load only.
+(()=>{
+  const phase=(name,value,seconds,ramp=false,weight=0)=>({name,value,ms:seconds*1000,ramp,weight,bar:true,until:0})
+  const profiles=[
+    {name:'Balanced 14g',steps:[phase('蒸らし',3,5),phase('昇圧',8.5,4,true),phase('抽出',8.5,8),phase('減圧',6,10,true),phase('仕上げ',6,12,false,28)]},
+    {name:'クラシック 9 bar',steps:[phase('抽出',9,30)]},
+    {name:'プリインフュージョン',steps:[phase('蒸らし',3,8),phase('抽出',9,24)]},
+    {name:'減圧 9 → 6 bar',steps:[phase('抽出',9,12),phase('減圧',6,18,true)]},
+    {name:'DOT 36 g',steps:[phase('蒸らし',3,8),phase('抽出',9,40,false,36)]}
+  ]
+  const hydraulics={fixed:0,p1:0,q1:0,p2:0,q2:0,pMax:0,qMax:0,u1:0,u2:0,pLoad:0,qLoad:0}
+  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics}
+  // Synthetic plateaus [bar, command %, g/s]. No parameters are pre-applied.
+  const valve=[[4,23,0],[4.5,31,.4],[5,42,1.2],[5.5,52,2],[6,65,2.8],[6.5,81,3.6],[6.8,100,4.2]]
+  function sampleAt(ms,steps) {
+    const i=Math.min(Math.floor(ms/8000),steps.length-1)
+    const [pressure,power,q]=steps[i]
+    const prior=steps.slice(0,i).reduce((g,row)=>g+8*row[2],0)
+    return [ms,pressure,power,Math.round((prior+q*(ms-i*8000)/1000)*10)/10]
+  }
+  function example(name,steps,calibration=false) {
+    const samples=Array.from({length:steps.length*160+1},(_,i)=>sampleAt(i*50,steps))
+    return {name,calibration,samples,count:samples.length,stop:'done',partial:false,demo:true,final_g:samples.at(-1)[3]}
+  }
+  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]])}
+  const now=()=>Math.round(performance.now())
+  let n=0,saved=2,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
+  let phaseStart=0,from=0,previousPower=0,estimates=false
+  function record(t,p,power,g,goal=null,puck=null,flow=null){
+    const row=[t,Math.max(0,p),power,g]
+    if(estimates)row.push(goal,puck,flow)
+    samples.push(row)
+  }
+  const reply=(v,status=200)=>new Response(v===undefined?null:JSON.stringify(v),{status})
+  window.fetch=async (path,opt={})=>{
+    if(path==='/plans'){
+      if(opt.method==='POST'){
+        const x=JSON.parse(opt.body.get('change'))
+        if(x.rev!==plans.rev||start!==null||stopAt!==null)return reply(undefined,409)
+        if(x.op==='save'){
+          if(x.p.steps.some(s=>s.bar&&s.mode&&s.mode!=='sensor'&&!estimate(s.mode,s.value,0)))
+            return reply(undefined,422)
+          profiles[x.i]=x.p
+        }
+        else if(x.op==='erase')profiles.splice(x.i,1)
+        else if(x.op==='gains')for(const k of ['kp','ki','drip'])plans[k]=x[k]
+        else if(x.op==='hydraulics')plans.hydraulics={...hydraulics,...x.hydraulics}
+        else return reply(undefined,422)
+        plans.rev++
+        return reply(undefined,204)
+      }
+      return reply(plans)
+    }
+    if(path==='/dot')return reply({version:'デモ',stage:'stream',scans:1,devices:1,attempts:1,notifications:n,weights:n,unit:'g',trailer:'0000',errors:0,lastError:0})
+    if(path==='/storage')return reply({mounted:true,total:1441792,used:84356+JSON.stringify(shots).length,files:[]})
+    if(path==='/shots')return reply(Object.keys(shots).map(Number))
+    if(path.startsWith('/shot?id=')){
+      const id=path.split('=')[1]
+      if(opt.method==='DELETE'){delete shots[id];return reply(undefined,204)}
+      return reply(shots[id],shots[id]?200:404)
+    }
+    return reply(undefined,403)
+  }
+  function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=now();code=reason}
+  // The simulated flow is a visual stand-in, not a prediction for a physical machine.
+  function estimate(mode,value,ms){
+    const h=plans.hydraulics
+    if(mode==='dynamic'&&!(h.pLoad>=h.pMax+1&&h.qLoad>0&&h.qLoad<h.qMax&&value+h.pMax<=h.pLoad))return null
+    const flow=mode==='dynamic'?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
+    const drop=mode==='dynamic'?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
+    if(!Number.isFinite(drop)||drop<=0||value+drop>13)return null
+    return {drop,flow,puckTarget:value,target:value+drop}
+  }
+  window.WebSocket=class {
+    constructor(){
+      this.readyState=1
+      setTimeout(()=>this.onmessage({data:'{"client":1}'}),10)
+      this.timer=setInterval(()=>{
+        const t=now(),plan=profiles[profileId]
+        let power=0,target=null,stage='',pressureMode='sensor',puckTarget=null,puck=null,flow=null,drop=null
+        if(start!==null){
+          const dt=(t-start-elapsed)/1000
+          elapsed=t-start
+          if(plan){
+            let ms=elapsed-phaseStart,s=plan.steps[phaseId]
+            if(ms>=s.ms||(s.until&&p>=s.until)){
+              if(s.weight||(s.until&&p<s.until))halt('threshold')
+              else if(phaseId===plan.steps.length-1)halt('done')
+              else{
+                phaseStart=elapsed
+                ms=0
+                s=plan.steps[++phaseId]
+                const drop=estimate(s.mode,0,0)?.drop||0
+                from=!s.bar?previousPower:Math.max(0,p-(s.mode==='fixed'||s.mode==='dynamic'?drop:0))
+              }
+            }
+            const v=s.ramp?from+(s.value-from)*Math.min(1,ms/s.ms):s.value
+            stage=s.name
+            target=s.bar?v:null
+            if(s.mode==='fixed'||s.mode==='dynamic'){
+              pressureMode=s.mode
+              const model=estimate(s.mode,v,ms)
+              if(!model)return halt('model')
+              ;({target,puckTarget,drop,flow}=model)
+            }
+            power=Math.min(100,Math.max(0,Math.round(s.bar?target*8.25+Math.sin(t*.031)*2:v)))
+          }else{stage='手動';power=manual}
+          if(plan?.calibration){
+            ;[,p,power,g]=sampleAt(Math.min(elapsed,56000),valve)
+          }else{
+            p+=((target??power/8.25)-p)*.17+Math.sin(t/18)*.085
+            if(drop!==null&&p>drop&&previousPower>0)puck=p-drop
+            if(elapsed>4700)g+=dt*Math.max(0,p)*.16
+          }
+          if(plan?.steps.at(-1).weight&&g>=plan.steps.at(-1).weight-plans.drip)halt('weight')
+          if(elapsed>=120000)halt('time')
+          previousPower=power
+          record(elapsed,p,power,g,puckTarget,puck,flow)
+        }else{
+          p*=.8
+          if(stopAt!==null){
+            if(t-stopAt>3000){
+              shots[++saved]=plan?.calibration&&code==='done'?example(plan.name,valve,true):
+                {samples,count:samples.length,final_g:g,stop:code,name:plan?.name||'手動',partial:false,calibration:!!plan?.calibration,estimates,demo:true}
+              stopAt=null
+            }else{g+=.025;record(t-stopAt+elapsed,p,0,g)}
+          }
+        }
+        const run=start!==null,post=stopAt!==null
+        n++
+        this.onmessage({data:JSON.stringify({
+          id:saved,saved,save:saved?'saved':'idle',t,p:Math.max(0,p),power:run?power:0,stage:run?stage:'',
+          g,ble:'ok',rx:n,wg:n,unit:0,link:'stream',err:0,hz:50,instant:p,startState:run||post?'busy':p>=1?'pressure':'ready',
+          sensorV:.5+p/4,zeroV:.5,zRaw:n*6,zLast:642,zSkip:n,zLoss:0,zFault:0,zTest:true,zInit:true,
+          ready:!run&&!post&&p<1,owner:run?1:0,elapsed,rec:run||post,post,why:code,token:42,
+          rev:plans.rev,profileId,phaseId,target,puckTarget,puck,flow,drop,pressureMode
+        })})
+      },50)
+    }
+    send(data){
+      const d=JSON.parse(data)
+      if(d.cmd==='tare')g=0
+      if(d.cmd==='start'){
+        start=now();code='run';profileId=d.index;manual=d.power;samples=[]
+        elapsed=phaseStart=phaseId=from=previousPower=0
+        estimates=!!profiles[profileId]?.steps.some(s=>s.mode==='fixed'||s.mode==='dynamic')
+        record(0,p,0,g)
+      }
+      if(d.cmd==='set'){manual=d.power;if(!manual)halt('stop')}
+      if(d.cmd==='stop')halt('stop')
+    }
+    close(){clearInterval(this.timer);this.readyState=3}
+  }
+})()
