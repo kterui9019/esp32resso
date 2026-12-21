@@ -7,6 +7,12 @@ ESP32-S3-DevKitC-1 N8R2（8 MB Flash）向けの試作ファームウェア。St
 > [!WARNING]
 > 商用電源と高温・高圧の水を扱います。[メーカーの取扱説明書](https://dls.delonghigroup.com/files/docs/5/JP-5713238161.pdf#page=2)で改造は禁止されています。画面だけを試す場合は実機不要のデモを利用できます。
 
+## [図解で読む ECP3220J の改造記録と設計ガイド](docs/modification-guide.md)
+
+温調器の取り付けから、ポンプの手動調整、圧力計測、スマホ操作、重量停止まで。5枚の図と部品表で試作の順序をたどれます。
+
+[温度制御](docs/modification-guide.md#pid) · [圧力と配管](docs/modification-guide.md#pressure) · [RobotDynとGPIO](docs/modification-guide.md#pump) · [DOT](docs/modification-guide.md#dot) · [机上での確認](docs/modification-guide.md#check) · [不調の切り分け](docs/modification-guide.md#trouble)
+
 ## デモとビルド
 
 <img src="docs/preview.png" width="300" alt="デモで圧力・重量・時間・出力と抽出工程を表示した例">

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="504" viewBox="0 0 760 504" role="img" aria-labelledby="title desc">
+  <title id="title">何を測り、何を動かすか</title>
+  <desc id="desc">温度制御はREX-C100が担当し、ESP32-S3はポンプとスケールを担当する。両者の間に制御線はない。</desc>
+  <g font-family="Hiragino Sans, Yu Gothic, Noto Sans JP, sans-serif">
+  <rect x="1" y="1" width="758" height="502" rx="19" fill="#101923" stroke="#101923" stroke-width="1.5"/>
+  <text x="27" y="44" fill="#ffb568" font-size="22" font-weight="700" text-anchor="start">01</text>
+  <text x="76" y="45" fill="#f6f8fa" font-size="26" font-weight="700" text-anchor="start">何を測り、何を動かすか</text>
+  <path d="M26 66H734" stroke="#415264" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="27" y="100" fill="#ffb568" font-size="21" font-weight="650" text-anchor="start">温度系</text>
+  <text x="733" y="100" fill="#bac8d6" font-size="18" font-weight="500" text-anchor="end">独立して動作</text>
+  <rect x="27" y="117" width="198" height="78" rx="13" fill="#1d2a37" stroke="#ffb568" stroke-width="1.5"/>
+  <text x="126.0" y="148" fill="#ffb568" font-size="22" font-weight="600" text-anchor="middle">K型熱電対</text>
+  <text x="126.0" y="176" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">ボイラー表面</text>
+  <rect x="281" y="117" width="198" height="78" rx="13" fill="#1d2a37" stroke="#ffb568" stroke-width="1.5"/>
+  <text x="380.0" y="148" fill="#ffb568" font-size="22" font-weight="600" text-anchor="middle">REX-C100</text>
+  <text x="380.0" y="176" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">温度を比較</text>
+  <rect x="535" y="117" width="198" height="78" rx="13" fill="#1d2a37" stroke="#ffb568" stroke-width="1.5"/>
+  <text x="634.0" y="148" fill="#ffb568" font-size="22" font-weight="600" text-anchor="middle">SSR</text>
+  <text x="634.0" y="176" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">加熱を切り替える</text>
+  <path d="M228 156L276 156" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M267 162 L276 156 L267 150" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M482 156L530 156" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M521 162 L530 156 L521 150" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27 227H733" stroke="#415264" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 7"/>
+  <text x="27" y="262" fill="#63e2b1" font-size="21" font-weight="650" text-anchor="start">抽出系</text>
+  <text x="733" y="262" fill="#bac8d6" font-size="18" font-weight="500" text-anchor="end">esp32resso  v3.4</text>
+  <rect x="27" y="278" width="198" height="78" rx="13" fill="#1d2a37" stroke="#63e2b1" stroke-width="1.5"/>
+  <text x="126.0" y="309" fill="#63e2b1" font-size="22" font-weight="600" text-anchor="middle">圧力センサー</text>
+  <text x="126.0" y="337" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">ADS1115 経由</text>
+  <rect x="27" y="388" width="198" height="78" rx="13" fill="#1d2a37" stroke="#83ccff" stroke-width="1.5"/>
+  <text x="126.0" y="419" fill="#83ccff" font-size="22" font-weight="600" text-anchor="middle">DOT</text>
+  <text x="126.0" y="447" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">重量を BLE で送信</text>
+  <rect x="281" y="278" width="198" height="78" rx="13" fill="#1d2a37" stroke="#63e2b1" stroke-width="1.5"/>
+  <text x="380.0" y="309" fill="#63e2b1" font-size="22" font-weight="600" text-anchor="middle">ESP32-S3</text>
+  <text x="380.0" y="337" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">ポンプ出力を計算</text>
+  <rect x="281" y="388" width="198" height="78" rx="13" fill="#1d2a37" stroke="#83ccff" stroke-width="1.5"/>
+  <text x="380.0" y="419" fill="#83ccff" font-size="22" font-weight="600" text-anchor="middle">スマホ</text>
+  <text x="380.0" y="447" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">Wi-Fi で操作</text>
+  <rect x="535" y="278" width="198" height="78" rx="13" fill="#1d2a37" stroke="#63e2b1" stroke-width="1.5"/>
+  <text x="634.0" y="309" fill="#63e2b1" font-size="22" font-weight="600" text-anchor="middle">RobotDyn</text>
+  <text x="634.0" y="337" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">位相を制御</text>
+  <rect x="535" y="388" width="198" height="78" rx="13" fill="#1d2a37" stroke="#63e2b1" stroke-width="1.5"/>
+  <text x="634.0" y="419" fill="#63e2b1" font-size="22" font-weight="600" text-anchor="middle">振動ポンプ</text>
+  <text x="634.0" y="447" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">水を送り出す</text>
+  <path d="M229 317L276 317" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M267 323 L276 317 L267 311" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M229 427H251V340" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M251 340L276 340" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M267 346 L276 340 L267 334" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M380 360L380 384" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M374 375 L380 384 L386 375" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M386 369 L380 360 L374 369" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M483 303L531 303" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M522 309 L531 303 L522 297" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M531 331L483 331" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M492 325 L483 331 L492 337" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M634 360L634 384" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M628 375 L634 384 L640 375" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

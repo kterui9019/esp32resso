@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="462" viewBox="0 0 760 462" role="img" aria-labelledby="title desc">
+  <title id="title">重量で止めるときの考え方</title>
+  <desc id="desc">DOT 36 gの既定値では34.5 gで停止指令。余滴が1.5 gなら最終重量は36 g。例示曲線で実測ではない。</desc>
+  <g font-family="Hiragino Sans, Yu Gothic, Noto Sans JP, sans-serif">
+  <rect x="1" y="1" width="758" height="460" rx="19" fill="#101923" stroke="#101923" stroke-width="1.5"/>
+  <text x="27" y="44" fill="#83ccff" font-size="22" font-weight="700" text-anchor="start">05</text>
+  <text x="76" y="45" fill="#f6f8fa" font-size="26" font-weight="700" text-anchor="start">重量で止めるときの考え方</text>
+  <path d="M26 66H734" stroke="#415264" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="28" y="104" fill="#83ccff" font-size="23" font-weight="700" text-anchor="start">DOT 36 g</text>
+  <text x="732" y="104" fill="#f6f8fa" font-size="20" font-weight="550" text-anchor="end">滴下補正  1.5 g</text>
+  <text x="28" y="148" fill="#bac8d6" font-size="18" font-weight="500" text-anchor="start">重量 g</text>
+  <path d="M88 134V382H717" stroke="#415264" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M89 174H715" stroke="#83ccff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 7"/>
+  <text x="72" y="180" fill="#83ccff" font-size="19" font-weight="600" text-anchor="end">36.0</text>
+  <path d="M89 227H715" stroke="#ffb568" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 7"/>
+  <text x="72" y="233" fill="#ffb568" font-size="19" font-weight="600" text-anchor="end">34.5</text>
+  <path d="M455 151V381" stroke="#ffb568" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+  <path d="M90 367C246 367 304 315 455 227" stroke="#83ccff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M455 227Q508 174 610 174H712" stroke="#83ccff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="9 8"/>
+  <circle cx="455" cy="227" r="7" fill="#ffb568"/>
+  <circle cx="610" cy="174" r="6" fill="#83ccff"/>
+  <text x="435" y="209" fill="#ffb568" font-size="20" font-weight="600" text-anchor="end">停止指令</text>
+  <text x="610" y="153" fill="#83ccff" font-size="20" font-weight="600" text-anchor="middle">目標</text>
+  <text x="584" y="269" fill="#83ccff" font-size="20" font-weight="600" text-anchor="middle">停止後の滴下</text>
+  <text x="584" y="299" fill="#bac8d6" font-size="17" font-weight="450" text-anchor="middle">量は毎回変わる</text>
+  <text x="212" y="414" fill="#f6f8fa" font-size="20" font-weight="600" text-anchor="middle">抽出中</text>
+  <text x="583" y="414" fill="#f6f8fa" font-size="19" font-weight="600" text-anchor="middle">停止後も約 3 秒記録</text>
+  <text x="728" y="447" fill="#bac8d6" font-size="16" font-weight="450" text-anchor="end">模式図・実測値ではありません</text>
+  </g>
+</svg>

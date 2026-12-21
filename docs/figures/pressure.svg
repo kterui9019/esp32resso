@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="542" viewBox="0 0 760 542" role="img" aria-labelledby="title desc">
+  <title id="title">圧力を測る場所と信号の流れ</title>
+  <desc id="desc">ポンプとボイラーの間で分岐した水圧をセンサーで読み、ADS1115と双方向レベル変換を通してESP32-S3へ送る。</desc>
+  <g font-family="Hiragino Sans, Yu Gothic, Noto Sans JP, sans-serif">
+  <rect x="1" y="1" width="758" height="540" rx="19" fill="#101923" stroke="#101923" stroke-width="1.5"/>
+  <text x="27" y="44" fill="#83ccff" font-size="22" font-weight="700" text-anchor="start">03</text>
+  <text x="76" y="45" fill="#f6f8fa" font-size="26" font-weight="700" text-anchor="start">圧力を測る場所と信号の流れ</text>
+  <path d="M26 66H734" stroke="#415264" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="27" y="103" fill="#83ccff" font-size="20" font-weight="650" text-anchor="start">水の経路</text>
+  <rect x="30" y="130" width="158" height="74" rx="13" fill="#182e43" stroke="#83ccff" stroke-width="1.5"/>
+  <text x="109" y="175" fill="#83ccff" font-size="24" font-weight="600" text-anchor="middle">ポンプ</text>
+  <rect x="552" y="130" width="178" height="74" rx="13" fill="#182e43" stroke="#83ccff" stroke-width="1.5"/>
+  <text x="641" y="175" fill="#83ccff" font-size="24" font-weight="600" text-anchor="middle">ボイラー</text>
+  <path d="M190 167H544M368 167V253" stroke="#365e7e" stroke-width="13" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M191 167L545 167" stroke="#83ccff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M536 173 L545 167 L536 161" stroke="#83ccff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M368 167V253" stroke="#83ccff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="368" cy="167" r="9" fill="#83ccff"/>
+  <text x="368" y="139" fill="#83ccff" font-size="21" font-weight="600" text-anchor="middle">T字継手</text>
+  <text x="386" y="225" fill="#bac8d6" font-size="18" font-weight="500" text-anchor="start">測定用の枝</text>
+  <rect x="253" y="254" width="230" height="78" rx="13" fill="#1d2a37" stroke="#83ccff" stroke-width="1.5"/>
+  <text x="368.0" y="285" fill="#83ccff" font-size="22" font-weight="600" text-anchor="middle">圧力センサー</text>
+  <text x="368.0" y="313" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">0 〜 16 bar</text>
+  <path d="M251 293H133V351" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M133 348L133 391" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M127 382 L133 391 L139 382" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="146" y="362" fill="#63e2b1" font-size="19" font-weight="600" text-anchor="start">0.5 〜 4.5 V</text>
+  <text x="733" y="362" fill="#bac8d6" font-size="18" font-weight="500" text-anchor="end">5 V 系と 3.3 V 系の境界を確認</text>
+  <rect x="27" y="396" width="202" height="78" rx="13" fill="#1d2a37" stroke="#63e2b1" stroke-width="1.5"/>
+  <text x="128.0" y="427" fill="#63e2b1" font-size="22" font-weight="600" text-anchor="middle">ADS1115</text>
+  <text x="128.0" y="455" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">A0  /  0x48</text>
+  <rect x="278" y="396" width="204" height="78" rx="13" fill="#1d2a37" stroke="#ffb568" stroke-width="1.5"/>
+  <text x="380.0" y="427" fill="#ffb568" font-size="22" font-weight="600" text-anchor="middle">双方向変換</text>
+  <text x="380.0" y="455" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">I²C  5 V ↔ 3.3 V</text>
+  <rect x="531" y="396" width="202" height="78" rx="13" fill="#1d2a37" stroke="#63e2b1" stroke-width="1.5"/>
+  <text x="632.0" y="427" fill="#63e2b1" font-size="22" font-weight="600" text-anchor="middle">ESP32-S3</text>
+  <text x="632.0" y="455" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">GPIO8 / GPIO9</text>
+  <path d="M233 435L274 435" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M265 441 L274 435 L265 429" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M242 429 L233 435 L242 441" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M486 435L527 435" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M518 441 L527 435 L518 429" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M495 429 L486 435 L495 441" stroke="#63e2b1" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="380" y="517" fill="#bac8d6" font-size="19" font-weight="500" text-anchor="middle">SDA は GPIO8、SCL は GPIO9。圧力信号は A0 で受ける。</text>
+  </g>
+</svg>

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="490" viewBox="0 0 760 490" role="img" aria-labelledby="title desc">
+  <title id="title">温度を決める部品はモードで変わる</title>
+  <desc id="desc">この個体の記録。抽出ではK型熱電対の測定値と設定値を比較し、REX-C100がSSRに指令。スチームでは上側サーモが温度を制御する。</desc>
+  <g font-family="Hiragino Sans, Yu Gothic, Noto Sans JP, sans-serif">
+  <rect x="1" y="1" width="758" height="488" rx="19" fill="#101923" stroke="#101923" stroke-width="1.5"/>
+  <text x="27" y="44" fill="#ffb568" font-size="22" font-weight="700" text-anchor="start">02</text>
+  <text x="76" y="45" fill="#f6f8fa" font-size="26" font-weight="700" text-anchor="start">温度を決める部品はモードで変わる</text>
+  <path d="M26 66H734" stroke="#415264" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="26" y="104" fill="#ffb568" font-size="21" font-weight="650" text-anchor="start">抽出時</text>
+  <text x="734" y="104" fill="#bac8d6" font-size="18" font-weight="500" text-anchor="end">ボイラー表面で測る</text>
+  <rect x="26" y="123" width="192" height="78" rx="13" fill="#1d2a37" stroke="#ffb568" stroke-width="1.5"/>
+  <text x="122.0" y="154" fill="#ffb568" font-size="22" font-weight="600" text-anchor="middle">K型熱電対</text>
+  <text x="122.0" y="182" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">測定値 PV</text>
+  <rect x="284" y="123" width="192" height="78" rx="13" fill="#1d2a37" stroke="#ffb568" stroke-width="1.5"/>
+  <text x="380.0" y="154" fill="#ffb568" font-size="22" font-weight="600" text-anchor="middle">REX-C100</text>
+  <text x="380.0" y="182" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">設定値 SV と比較</text>
+  <rect x="542" y="123" width="192" height="78" rx="13" fill="#1d2a37" stroke="#ffb568" stroke-width="1.5"/>
+  <text x="638.0" y="154" fill="#ffb568" font-size="22" font-weight="600" text-anchor="middle">SSR</text>
+  <text x="638.0" y="182" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">加熱の指令を受ける</text>
+  <path d="M222 162L278 162" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M269 168 L278 162 L269 156" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M480 162L536 162" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M527 168 L536 162 L527 156" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M638 202V246H122V218" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M122 218L122 205" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M128 214 L122 205 L116 214" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="241" y="218" width="278" height="54" rx="13" fill="#36291f" stroke="#ffb568" stroke-width="1.5"/>
+  <text x="380" y="252" fill="#ffb568" font-size="20" font-weight="600" text-anchor="middle">ボイラーの温度が変化</text>
+  <path d="M26 298H734" stroke="#415264" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 7"/>
+  <text x="26" y="338" fill="#83ccff" font-size="21" font-weight="650" text-anchor="start">スチーム時</text>
+  <text x="734" y="338" fill="#bac8d6" font-size="18" font-weight="500" text-anchor="end">抽出用 PID の制御外</text>
+  <rect x="26" y="361" width="314" height="78" rx="13" fill="#1d2a37" stroke="#83ccff" stroke-width="1.5"/>
+  <text x="183.0" y="392" fill="#83ccff" font-size="22" font-weight="600" text-anchor="middle">スチームサーモ</text>
+  <text x="183.0" y="420" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">ボイラー上側</text>
+  <rect x="420" y="361" width="314" height="78" rx="13" fill="#1d2a37" stroke="#83ccff" stroke-width="1.5"/>
+  <text x="577.0" y="392" fill="#83ccff" font-size="22" font-weight="600" text-anchor="middle">ヒーター</text>
+  <text x="577.0" y="420" fill="#f6f8fa" font-size="18" font-weight="450" text-anchor="middle">加熱を切り替える</text>
+  <path d="M345 400L415 400" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M406 406 L415 400 L406 394" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="380" y="473" fill="#bac8d6" font-size="18" font-weight="500" text-anchor="middle">温度ヒューズは異常時の保護用。通常の温度調節には使わない。</text>
+  </g>
+</svg>

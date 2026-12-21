@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="503" viewBox="0 0 760 503" role="img" aria-labelledby="title desc">
+  <title id="title">ゼロクロスを基準にポンプを制御</title>
+  <desc id="desc">GPIO4はゼロクロス入力、GPIO5は点弧パルス出力。50 Hzの例では隣り合う基準の約10 msの間に短い余分なエッジが入る。</desc>
+  <g font-family="Hiragino Sans, Yu Gothic, Noto Sans JP, sans-serif">
+  <rect x="1" y="1" width="758" height="501" rx="19" fill="#101923" stroke="#101923" stroke-width="1.5"/>
+  <text x="27" y="44" fill="#63e2b1" font-size="22" font-weight="700" text-anchor="start">04</text>
+  <text x="76" y="45" fill="#f6f8fa" font-size="26" font-weight="700" text-anchor="start">ゼロクロスを基準にポンプを制御</text>
+  <path d="M26 66H734" stroke="#415264" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="26" y="94" width="212" height="146" rx="13" fill="#1d2a37" stroke="#63e2b1" stroke-width="1.5"/>
+  <rect x="522" y="94" width="212" height="146" rx="13" fill="#1d2a37" stroke="#63e2b1" stroke-width="1.5"/>
+  <text x="132" y="126" fill="#63e2b1" font-size="23" font-weight="600" text-anchor="middle">ESP32-S3</text>
+  <text x="628" y="126" fill="#63e2b1" font-size="23" font-weight="600" text-anchor="middle">RobotDyn</text>
+  <text x="132" y="167" fill="#83ccff" font-size="21" font-weight="600" text-anchor="middle">GPIO4</text>
+  <text x="628" y="167" fill="#83ccff" font-size="21" font-weight="600" text-anchor="middle">Z-C</text>
+  <path d="M514 160L246 160" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M255 154 L246 160 L255 166" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="314" y="143" width="132" height="32" rx="0" fill="#101923" stroke="#101923" stroke-width="1.5"/>
+  <text x="380" y="167" fill="#83ccff" font-size="20" font-weight="600" text-anchor="middle">基準信号</text>
+  <text x="132" y="214" fill="#ffb568" font-size="21" font-weight="600" text-anchor="middle">GPIO5</text>
+  <text x="628" y="214" fill="#ffb568" font-size="21" font-weight="600" text-anchor="middle">DIM</text>
+  <path d="M246 207L514 207" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M505 213 L514 207 L505 201" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="314" y="190" width="132" height="32" rx="0" fill="#101923" stroke="#101923" stroke-width="1.5"/>
+  <text x="380" y="214" fill="#ffb568" font-size="20" font-weight="600" text-anchor="middle">点弧パルス</text>
+  <text x="27" y="284" fill="#f6f8fa" font-size="21" font-weight="650" text-anchor="start">50 Hz の例</text>
+  <text x="733" y="284" fill="#bac8d6" font-size="18" font-weight="450" text-anchor="end">時間軸は模式表示</text>
+  <path d="M154 329V443M649 329V443" stroke="#415264" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 6"/>
+  <text x="27" y="364" fill="#83ccff" font-size="21" font-weight="650" text-anchor="start">Z-C</text>
+  <path d="M99 367H154V324H173V367H649V324H668V367H730" stroke="#83ccff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M201 367V324H213V367" stroke="#bac8d6" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+  <text x="232" y="339" fill="#bac8d6" font-size="18" font-weight="450" text-anchor="start">余分な立ち上がりを除外</text>
+  <text x="27" y="434" fill="#ffb568" font-size="21" font-weight="650" text-anchor="start">DIM</text>
+  <path d="M99 434H395V393H410V434H730" stroke="#ffb568" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="425" y="410" fill="#ffb568" font-size="18" font-weight="500" text-anchor="start">指令に応じて点弧</text>
+  <path d="M154 465L649 465" stroke="#bac8d6" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M640 471 L649 465 L640 459" stroke="#bac8d6" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M163 459 L154 465 L163 471" stroke="#bac8d6" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="329" y="450" width="145" height="30" rx="0" fill="#101923" stroke="#101923" stroke-width="1.5"/>
+  <text x="402" y="472" fill="#f6f8fa" font-size="20" font-weight="600" text-anchor="middle">約 10 ms</text>
+  </g>
+</svg>
