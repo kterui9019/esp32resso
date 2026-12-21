@@ -110,7 +110,7 @@ static void ramps() {
   // A threshold can be crossed before the first computed puck target.
   // A same-basis ramp must still have a finite starting point.
   p.count = 2;
-  p.steps[0] = {"prime", true, false, 1, 500, 0, 0.5f, Basis::Fixed};
+  p.steps[0] = Stage{"prime", true, false, 1, 500, 0, 0.5f, Basis::Fixed};
   c.begin(1, 0, &p, 0, 0.7f);
   c.update(50, 0.7f, 0.7f, true);
   assert(c.running() && c.index == 1 && isfinite(c.from) && isfinite(c.target));
