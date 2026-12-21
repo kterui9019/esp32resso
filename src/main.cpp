@@ -268,7 +268,8 @@ void process(float volts) {
     msg["wg"] = dot.weights;
     msg["tail"] = dot.zeroTail;
     msg["unit"] = !dot.known ? -1 : dot.grams ? 0 : 1;
-    grams = dot.weight(millis());
+    const auto reading = dot.reading(millis());
+    grams = reading.grams;
     msg["g"] = grams;
     msg["ble"] = !dot.connected     ? "search"
                  : dot.taring       ? "tare"
@@ -282,7 +283,7 @@ void process(float volts) {
       if (gap)
         halt("stale", now);
       else {
-        pump.update(now, raw, pressure, freq != 0, grams);
+        pump.update(now, raw, pressure, freq != 0, reading);
         if (!pump.running())
           halt(pump.reason, now);
         else if (!dimmer::set(pump.output))

@@ -34,6 +34,12 @@ inline void setGrams(uint8_t* buf) {
   buf[8] = c;
 }
 enum Error { OK, Checksum, Overload, Tare, Length, Range, Unit, Header };
+struct Reading {
+  float grams;
+  float stopGrams; // May cause a stop, never used to enable a stage or fill a gap.
+  uint32_t sequence;
+  const char* fault; // NAN without a fault means a short gap, never a measured zero.
+};
 struct State {
   bool connected = false, grams = false, known = false, valid = false, taring = false;
   bool zeroTail = false, unitPending = false;
@@ -42,15 +48,38 @@ struct State {
   uint8_t error = 0, lastError = 0, run = 0;
   uint8_t lastBad[20] = {};
   size_t badSize = 0;
+  uint32_t confirmedAt = 0;
+  bool recovering = false;
   float weight(uint32_t now) const {
     return connected && known && grams && valid && !taring && now - last < 600 ? decigrams * .1f : NAN;
   }
+  Reading reading(uint32_t now) const {
+    const float g = weight(now);
+    const char* fault = nullptr;
+    if (!connected) fault = "scaleLost";
+    else if (!known || !grams) fault = "scaleUnit";
+    else if (error == Overload) fault = "scaleOver";
+    else if (error == Range) fault = "scaleRange";
+    else if (taring || error == Tare) fault = "scaleData";
+    else if (now - confirmedAt >= 600) fault = "scaleTimeout";
+    else if (!isfinite(g) && !recovering) fault = "scaleData";
+    // An otherwise valid zero-tail frame can stop delivery during recovery,
+    // even before three consecutive frames qualify it for measurement.
+    const float stopGrams = !fault && recovering && run ? decigrams * .1f : g;
+    return {g, stopGrams, weights, fault};
+  }
   void invalidate() {
     valid = false;
+    recovering = false;
     run = 0;
   }
   void reject(uint8_t code, const uint8_t* b, size_t n) {
+    // A malformed frame is a missing observation. Only an established stream
+    // may recover, and rejected/unconfirmed frames never extend its deadline.
+    const bool retry = (valid || recovering) && connected && known && grams && !taring &&
+                       (code == Checksum || code == Header || code == Length);
     invalidate();
+    recovering = retry;
     ++errors;
     error = lastError = code;
     badSize = n > sizeof lastBad ? sizeof lastBad : n;
@@ -133,6 +162,10 @@ struct State {
     ++weights;
     if (run < 3) ++run;
     valid = !zeroTail || run >= 3;
+    if (valid) {
+      confirmedAt = now;
+      recovering = false;
+    }
   }
 };
 // BLE notifications may split frames or contain more than one frame. Never

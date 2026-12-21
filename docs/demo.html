@@ -600,7 +600,11 @@ $('form').onsubmit=async e=>{
   }catch(e){alert(e.message)}
 }
 let cfg,ws,me=0,frame,requested=0
-const reasons={dry:'通水を確認できず最大出力の前に停止',model:'補正値または上限を確認してください',calibration:'校正の圧力・重量上限で停止',partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'ゼロクロス異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止'}
+const reasons={dry:'通水を確認できず最大出力の前に停止',model:'補正値または上限を確認してください',calibration:'校正の圧力・重量上限で停止',partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'ゼロクロス異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止',
+  scaleLost:'DOT 切断で停止',scaleUnit:'DOT の g 表示を確認できず停止',
+  scaleOver:'DOT 過負荷で停止',scaleRange:'重量が計測範囲外のため停止',
+  scaleTimeout:'重量の更新が600 ms途絶えたため停止',scaleData:'重量データが無効のため停止',
+  scaleNegative:'重量が−1 g未満の状態が続き停止',scaleDrop:'ピークから2 g超の重量低下が続き停止'}
 const bleLabels={search:'DOT を検索中',unit:'DOT 単位を確認中',oz:'DOT を g に変更してください',wait:'DOT 計測待ち',tare:'風袋引き中',fail:'風袋引き失敗',ok:'DOT 接続中',invalid:'DOT データ異常'}
 const links={init:'Bluetooth 初期化中',scan:'DOT を検索中',unnamed:'名前なしの機器あり。DOT を白の高速点滅にしてください',missing:'DOT 未検出',connect:'DOT に接続中',model:'機種を確認中',noModel:'機種を読み取れません',other:'型番が TES017 と異なります',gatt:'通信機能を確認中',noService:'FFF0 が見つかりません',noChar:'FFF1 / FFF2 が見つかりません',subscribe:'通知を準備中',noNotify:'通知の登録に失敗',stream:'DOT 通知待ち',silent:'通知が15秒間ありません',write:'コマンド送信失敗',lost:'Bluetooth 切断',memory:'Bluetooth 起動失敗',retry:'接続失敗・再試行中'}
 const issues=['なし','CRC 不一致','過負荷','風袋引き失敗','長さ不正','測定範囲外','単位応答異常','ヘッダー不正']
