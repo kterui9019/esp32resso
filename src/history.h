@@ -1,0 +1,94 @@
+#pragma once
+#include <ArduinoJson.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+namespace history {
+enum Result : uint8_t { None, Saved, Mount, Empty, Open, Encode, Write, Verify, Rename, Conflict };
+inline const char* label(Result r) {
+  const char* const values[]={"idle","saved","mount","empty","open","encode","write","verify","rename","conflict"};
+  return values[r];
+}
+struct Sample {
+  uint32_t ms;
+  int16_t mbar, weight;
+  uint8_t power;
+};
+struct Archive {
+  Sample rows[2700];
+  size_t used=0;
+  char name[65]={},reason[20]={};
+  float weight=NAN;
+  bool partial=false;
+  uint32_t key=0;
+  Result status=None;
+  bool held() const { return status>=Mount && used>0; }
+  void finish(float g,const char* why,bool incomplete,uint32_t nonce){
+    weight=g;
+    snprintf(reason,sizeof reason,"%s",why);
+    partial=incomplete;
+    key=nonce?nonce:1;
+  }
+  void release() {
+    used=0;
+    status=None;
+    key=0;
+  }
+  // Return a valid JSON object for either the whole file or a RAM export page.
+  template<class Sink>
+  Result encode(Sink& sink,size_t from,size_t end,size_t& bytes) const {
+    if(from>=end || end>used) return Empty;
+    StaticJsonDocument<448> doc;
+    doc["final_g"]=weight;
+    doc["name"]=name;
+    doc["stop"]=reason;
+    doc["partial"]=partial;
+    doc["count"]=used;
+    char header[320];
+    size_t n=serializeJson(doc,header,sizeof header);
+    if(doc.overflowed() || n<2 || n+13>=sizeof header || header[n-1]!='}') return Encode;
+    memcpy(header+n-1,",\"samples\":[",12);
+    n+=11;
+    if(sink.write((const uint8_t*)header,n)!=n) return Write;
+    bytes=n;
+    uint8_t buf[768];
+    size_t have=0;
+    for(size_t i=from;i<end;i++){
+      const auto& s=rows[i];
+      char text[64], p[18]="null", g[18]="null";
+      if(s.weight!=INT16_MIN) snprintf(g,sizeof g,"%.1f",s.weight*.1);
+      if(s.mbar>=0) snprintf(p,sizeof p,"%.3f",s.mbar*.001);
+      int len=snprintf(text,sizeof text,"%s[%lu,%s,%u,%s]%s",i==from?"":",",
+          (unsigned long)s.ms,p,(unsigned)s.power,g,i+1==end?"]}":"");
+      if(len<=0 || (size_t)len>=sizeof text) return Encode;
+      if(have+len>sizeof buf){
+        if(sink.write(buf,have)!=have) return Write;
+        have=0;
+      }
+      memcpy(buf+have,text,len);
+      have+=len;
+      bytes+=len;
+    }
+    return sink.write(buf,have)==have?Saved:Write;
+  }
+  template<class FS>
+  Result save(FS &fs,bool available,const char* tmp,const char* target){
+    if(!available) return status=Mount;
+    if(!used) return status=Empty;
+    if(fs.exists(target)) return status=Conflict;
+    auto f=fs.open(tmp,"w");
+    if(!f) return status=Open;
+    size_t bytes=0;
+    Result r=encode(f,0,used,bytes);
+    f.close();
+    if(r!=Saved) return status=r;
+    auto check=fs.open(tmp,"r");
+    if(!check || check.size()!=bytes) return status=Verify;
+    check.close();
+    if(fs.exists(target)) return status=Conflict;
+    return status=fs.rename(tmp,target)?Saved:Rename;
+  }
+};
+}

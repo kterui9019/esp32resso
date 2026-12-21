@@ -1,0 +1,11 @@
+.pio/
+.vscode/
+.DS_Store
+node_modules/
+*.bin
+*.elf
+*.map
+*.zip
+.env
+.env.*
+/include/wifi_local.h

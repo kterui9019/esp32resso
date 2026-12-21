@@ -1,0 +1,707 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101317"><title>オフラインデモ | ECP3220J</title>
+<style>
+:root{color-scheme:dark;--bg:#101317;--panel:#191e24;--line:#2d353e;--light:#f4f6f8;--muted:#a7b1bd;--green:#61e1ac;--orange:#ffb05e;--blue:#6ecaff;--red:#ff665e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--light);font:15px/1.45 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:944px;margin:auto;padding:0 14px calc(132px + env(safe-area-inset-bottom))}
+header,nav,.row,.actions,.stat,.cup,.line,.graphHead,.tool,.scale,.steppers{display:flex;align-items:center;gap:9px}
+header,.row,.actions,.graphHead,.scale{justify-content:space-between}
+header{padding:15px 0 12px;gap:6px}header strong{font-size:17px;letter-spacing:.7px;font-weight:720}
+header small{font:500 11px ui-monospace,monospace;color:var(--muted);letter-spacing:.1px}
+#state{font-size:12px;color:var(--green);margin-left:auto;white-space:nowrap}
+#sync{font:500 12px ui-monospace,monospace;border-left:1px solid var(--line);padding-left:9px}
+svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;flex-shrink:0}
+header svg{color:var(--orange);width:26px;height:26px;stroke-width:2.1}
+button,input,a,select{color:inherit;background:#29313a;border:1px solid #38424c;border-radius:10px;font:inherit;min-width:0;min-height:44px;padding:9px 12px;text-decoration:none;cursor:pointer;touch-action:manipulation}
+button,a{font-weight:570}
+button:disabled,input:disabled,select:disabled{opacity:.47;cursor:default}
+button:not(:disabled):active,a:active{filter:brightness(1.26)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+input,select{font-size:16px;width:100%;margin:5px 0 9px;accent-color:var(--orange);background:#10151a}
+button svg{vertical-align:middle}
+nav{display:grid;grid-template-columns:1fr 1.38fr .93fr .93fr;gap:3px;border-bottom:1px solid var(--line);margin:0 0 14px}
+nav button{background:none;border:0;border-radius:0;padding:6px 0 10px;display:flex;gap:6px;align-items:center;justify-content:center;position:relative;font-size:13px;white-space:nowrap;color:var(--muted)}
+nav button[aria-pressed=true]{color:var(--orange)}
+nav button[aria-pressed=true]:after{content:'';position:absolute;height:3px;bottom:-1px;background:currentColor;left:6%;right:6%;border-radius:4px}
+nav svg{width:17px;height:17px}
+h2,summary{font-size:16px;margin:0;font-weight:650}
+p{margin:8px 0;overflow-wrap:anywhere}p:empty{display:none}
+small,label,p{color:var(--muted);font-size:13px}
+details,section.panel{padding:15px;margin:12px 0 0;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+summary{cursor:pointer;list-style:none;min-height:24px;overflow-wrap:anywhere}
+summary::-webkit-details-marker{display:none}summary:after{content:'＋';color:var(--muted);float:right}details[open]>summary:after{content:'−'}details[open]>summary{margin-bottom:13px}
+fieldset{margin:0;border:0;padding:0;min-width:0}article{margin:12px 0;border:1px solid var(--line);background:#20262e;padding:12px;border-radius:12px;counter-increment:steps}
+article .row:before{content:counter(steps,decimal-leading-zero);font:600 14px monospace;color:var(--orange)}
+article button,#list button+button,#erase{padding:8px;color:#ffa59e;background:none;border-color:transparent;font-size:13px;white-space:nowrap}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 12px}
+#save,#gains{background:var(--orange);color:#24170b;border:0}#save{flex:1}
+#debug{white-space:pre-line;overflow-wrap:anywhere;color:var(--muted);font-size:13px;margin:8px 0}
+#profileBox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px}
+.picker{position:relative;display:flex;align-items:center;gap:10px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0 12px;min-height:54px}
+.picker span{min-width:0}.picker b{display:block;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--light);line-height:1.25}
+.picker small{font-size:10px;letter-spacing:1.5px;font-weight:700}.picker svg{color:var(--orange)}.picker svg:last-of-type{margin-left:auto;width:15px;color:var(--muted)}
+.picker select{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0}
+.picker:focus-within{border-color:var(--blue)}
+#tare{border-color:#345168;background:#1b303e;color:#a8dfff;font-size:13px;white-space:nowrap}
+#tare svg{margin-right:4px;width:17px;vertical-align:-5px}
+.metrics{display:grid;grid-template-columns:1.08fr 1fr 1fr .88fr;gap:0;margin:18px 0}
+.metrics>div{min-width:0;text-align:center;border-left:1px solid var(--line)}
+.metrics>div:first-child{border:0}
+.metrics small{display:block;font-size:12px;line-height:1.3;color:inherit}.metrics small i{font-style:normal;opacity:.75;margin-left:3px}
+.metrics b{display:block;line-height:1.25;font-size:clamp(23px,7.5vw,45px);letter-spacing:-1px;font-weight:590;margin-top:3px}
+.mint,#instant,#mean{color:var(--green)}.blue{color:var(--blue)}.gold,#percent{color:var(--orange)}
+.graph{background:#151a20;border:1px solid var(--line);border-radius:14px;padding:11px 10px 8px;overflow:hidden}
+.graphHead{min-height:27px}.stat{gap:7px;min-width:0}#stage{font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.stat:before{content:'';width:7px;height:7px;background:#93a0ae;border-radius:50%;flex:none}.running .stat:before{background:var(--green);box-shadow:0 0 9px #69ffc8a8}
+#scopeLabel{font-size:11px;white-space:nowrap}
+canvas{display:block;width:100%;height:clamp(165px,25svh,280px);margin:5px auto}
+.key{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-left:4px;font-size:12px}
+.key span:before{content:'';display:inline-block;vertical-align:middle;margin:0 5px 2px 0;width:13px;border-top:2px solid currentColor}
+.key .dash:before{border-top-style:dashed}
+#manual{padding:8px 2px 0}#speed{margin:0;cursor:pointer;min-width:0;border:0;flex:1;min-height:39px;padding:0}
+.steppers button{width:44px;padding:0;font-size:19px;line-height:1}
+.scale{padding:9px 0 0;flex-wrap:wrap}#ble{overflow-wrap:anywhere;color:var(--blue);flex:1}#goal{white-space:nowrap;font-size:13px;color:var(--blue)}
+#desc{display:flex;overflow:auto;gap:5px;margin:10px 0 6px;scrollbar-width:thin}
+#desc div{flex:1 0 55px;min-width:0;text-align:center;overflow-wrap:anywhere;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:6px 2px;color:var(--muted);font-size:12px}
+#desc span{display:block;font-variant-numeric:tabular-nums}#desc b{display:block;font-size:13px;color:var(--light)}#desc div.now{color:var(--orange);border-color:var(--orange);background:#30251b}
+#desc:empty{display:none}#progress{display:block;height:4px;background:#253544;border-radius:5px;margin:6px 0}
+#progress i{display:block;height:100%;background:var(--blue);border-radius:5px}
+#useGram{margin:8px 0}#warn,#notice,#rescueInfo,#recovery{color:#ffbf87}#saved{color:var(--green)}
+#rescue{background:#30251c;border-radius:12px;padding:10px}#rescue button,#recovery a{display:block;width:100%;margin:7px 0;font-size:14px}#rescue button:first-child{background:var(--orange);color:#24170b}
+#space{display:block;margin:10px 0}#list .row{border-top:1px solid var(--line);padding:9px 0}
+#list button:first-child{flex:1;text-align:left}#name{color:var(--light)}#download{font-size:14px;color:var(--blue)}
+#status{color:#ffd493;padding:8px;background:#30251c;border-radius:8px}
+footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);width:min(944px,100%);padding:7px 14px calc(12px + env(safe-area-inset-bottom));background:#101317fa;border-top:1px solid var(--line)}
+#reason{margin:0 auto 7px;text-align:center;min-height:18px;font-size:13px;line-height:1.38;color:#ffc68f}
+#reason.ok{color:var(--green)}#reason:empty{display:none}
+.actions button{font-size:17px;display:flex;justify-content:center;align-items:center;gap:10px;min-height:54px;border-radius:12px;border:0;font-weight:700}
+#start{flex:1;background:var(--orange);color:#24170b}#stop{width:36%;background:#dc433e;color:white}
+#start:disabled,#stop:disabled{background:#222831;color:#87929d;opacity:1;border:1px solid #2e363f}
+#stop:enabled{flex:1.45}#start:disabled:before{opacity:.75}
+.actions svg{width:17px;height:17px;fill:currentColor;stroke:currentColor}
+#jump{margin:8px 0 0;width:100%;color:var(--orange)}
+#editFields>p:first-child{margin-top:0}
+@media(max-width:369px){#desc span{font-size:11px}main{padding-inline:10px}nav button{gap:4px;font-size:12px}nav svg{width:15px}header small{font-size:10px}header strong{font-size:15px}.metrics small{font-size:11px}.key{gap:8px;font-size:11px}.picker{gap:6px}.picker b{font-size:15px}#tare svg{display:none}#sync{font-size:11px}header{gap:4px}}
+@media(max-height:745px){header{padding:9px 0 4px}nav{margin-bottom:9px}.metrics{margin:12px 0}.graph canvas{height:clamp(128px,22svh,165px)}.picker{min-height:48px}.actions button{min-height:48px}}
+@media(min-width:740px){main{padding-inline:24px}nav button{font-size:15px}nav{max-width:590px;margin:0 auto 18px}.deck{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(235px,1fr);gap:18px}.graph{grid-column:1;grid-row:1 / span 3}.graph canvas{height:clamp(225px,36svh,344px)}#desc{flex-direction:column;margin:0}#desc div{flex:auto;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px}#desc span{flex-shrink:0}#desc{margin-block:10px}.metrics b{font-size:42px}footer{padding-inline:24px}#steps{display:grid;grid-template-columns:1fr 1fr;gap:12px}}
+@media(max-height:500px) and (orientation:landscape){nav{margin-bottom:4px}header{padding:4px 0}footer{padding-block:5px}footer button{min-height:42px}.metrics{margin:5px 0}.metrics b{font-size:23px}.picker{min-height:40px}}
+@media(max-width:739px) and (max-height:855px){header{padding:10px 0 7px}nav{margin-bottom:10px}.metrics{margin:14px 0}.graph canvas{height:clamp(120px,calc(100svh - 644px),210px)}}
+@media(max-height:745px){header{padding:7px 0 3px}.metrics{margin:9px 0}.graph canvas{height:clamp(120px,calc(100svh - 605px),165px)}}
+</style>
+<main>
+<div style="font-size:12px;color:#ffca89;text-align:center;padding-top:7px">デモ専用　機器接続なし・数値はシミュレーション</div><header><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 13h17v4a8.5 8.5 0 0 1-17 0zM20 14h2a3.5 3.5 0 0 1 0 7h-2M7 9l3-5 3 5 3-6"/></svg><strong>ECP3220J</strong><small>DOT v3.4</small><span id="state">接続中…</span><small id="sync">Z-C —</small></header>
+<nav aria-label="画面">
+<button data-screen="brew" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9h14v5a7 7 0 0 1-14 0zM17 10h2a3 3 0 0 1 0 6h-2M7 3v2m5-2v2"/></svg>抽出</button>
+<button data-screen="recipes" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 4v16h18M5 16l4-7 5-1 5 5 2-1"/></svg>プロファイル</button>
+<button data-screen="history" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 4v5h5M3.5 9a9 9 0 1 1 .5 8M12 7v5l4 2"/></svg>履歴</button>
+<button data-screen="settings" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg>設定</button>
+</nav>
+<div id="brew" class="screen">
+<div id="profileBox">
+<label class="picker"><svg viewBox="0 0 24 24"><path d="M3 17h3l3-10h6l4 7h2"/></svg><span><small>PROFILE</small><b id="picked">手動</b></span>
+<svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg><select id="mode" aria-label="抽出モード"><option value="-1">手動</option></select></label>
+<button id="tare" disabled><svg viewBox="0 0 24 24"><path d="M3 7h18M6 7l-3 12h18L18 7M10 12h4"/></svg>風袋引き</button>
+</div>
+<div class="metrics">
+<div class="mint"><small>圧力<i>bar</i></small><b id="value">—</b></div>
+<div class="blue"><small>重量<i>g</i></small><b id="grams">—</b></div>
+<div><small>時間<i>s</i></small><b id="elapsed">0.0</b></div>
+<div class="gold"><small>出力<i>%</i></small><b id="power">—</b></div>
+</div>
+<div class="deck">
+<div class="graph">
+<div class="graphHead"><div class="stat"><h2 id="stage">待機中</h2></div><small id="scopeLabel">直近 60 秒</small></div>
+<canvas id="live" aria-label="抽出グラフ"></canvas>
+<div class="key"><span class="mint">圧力 bar</span><span class="gold">出力 %</span><span class="blue" id="massKey">重量 g</span><span class="dash" id="targetKey">目標</span></div>
+</div>
+<div>
+<div class="scale"><small id="ble">DOT を検索中</small><span id="goal"></span></div>
+<div id="progress" hidden><i></i></div>
+<button id="useGram" hidden>DOT を g に設定して再確認</button>
+<div id="manual"><div class="row"><label for="speed">手動出力</label><b id="percent">0 %</b></div>
+<div class="steppers"><button id="less" aria-label="出力を1%下げる">−</button><input type="range" min="0" max="100" value="0" id="speed"><button id="more" aria-label="出力を1%上げる">＋</button></div></div>
+<div id="desc" aria-label="抽出フェーズ"></div>
+<div class="row" id="recipeInfo" hidden><small id="summary"></small><button id="switchView">目標を見る</button></div>
+</div></div>
+<p id="warn" role="alert"></p>
+<p id="saved"></p>
+<div id="rescue" hidden><button data-act="download">未保存のショットをJSONで保存</button><button data-act="retry">本体への保存を再試行</button><button data-act="discard">RAMの記録を破棄</button><p id="rescueInfo"></p></div>
+</div>
+<div class="screen" id="recipes" hidden>
+<details id="editor" open><summary>プロファイル編集</summary>
+<fieldset id="editFields">
+<p>最大8件、各8段階まで。保存した内容が抽出に使われます。</p>
+<select aria-label="編集するプロファイル" id="editPick"></select>
+<label>プロファイル名<input id="pname" maxlength="20"></label>
+<div id="steps"></div>
+<p><button id="add">＋ フェーズ</button></p>
+<small>秒数は合計120秒まで。圧力・重量指定時は上限時間です。重量指定は最終段階のみで、目標 − 滴下補正で全体を停止します。</small>
+<p class="row"><button id="save">保存</button><button id="copy">複製</button><button id="erase">削除</button></p>
+</fieldset></details>
+<button id="jump">抽出画面に戻る</button></div>
+<div class="screen" id="history" hidden>
+<section class="panel">
+<div class="row"><h2>ショット履歴</h2><button id="reload">更新</button></div>
+<small id="space">空き容量を確認中…</small><div id="recovery"></div>
+<div id="detail" hidden><p id="name"></p><small><span class="mint">━ 圧力 bar</span>　<span class="gold">━ 出力 %</span>　<span class="blue">━ 重量 g（0〜100）</span></small><canvas id="plot"></canvas>
+<div class="row"><a id="download" download>JSONを保存</a><button id="close">閉じる</button></div></div>
+<div id="list"></div>
+</section>
+</div>
+<div class="screen" id="settings" hidden>
+<details id="pressureDiag"><summary>圧力の確認 <small id="pBrief">接続待ち</small></summary>
+<div class="row"><small>瞬時値</small><b id="instant">—</b></div>
+<div class="row"><small>直近5点の平均</small><b id="mean">—</b></div>
+<div class="row"><small>センサー出力 / ゼロ点</small><small id="volts">—</small></div>
+<p><small>抽出開始には瞬時値と平均値が両方とも1.00 bar未満である必要があります。温まった状態や圧力が残った状態でゼロ点校正しないでください。</small></p>
+<button id="saveTrace" disabled>直近60秒の圧力をJSONで保存</button>
+</details>
+<details id="zc"><summary>Z-C フィルター <small id="zBrief">接続待ち</small></summary>
+<small id="zInfo" style="white-space:pre-line;overflow-wrap:anywhere"></small>
+<p><small>起動時のテストは保存済みの96区間を使います。実機の配線や絶縁は判定できません。USB単独で信号待ちになるのは正常です。</small></p></details>
+<details id="diagnose"><summary>DOT 接続診断</summary><div id="debug"></div><button id="refreshDot">診断を更新</button></details>
+<details><summary>圧力制御・スケール設定</summary>
+<fieldset id="tuning"><div class="grid"><label>比例 Kp<input id="kp" type="number" step=".1" min="0" max="30"></label>
+<label>積分 Ki<input id="ki" type="number" step=".1" min="0" max="20"></label></div>
+<label>滴下補正（g）<input id="drip" type="number" step=".1" min="0" max="10"></label>
+<button id="gains">設定を保存</button>
+<p>DOT を g 表示にして他のアプリから切断してください。重量停止は、カップを載せて風袋引き後に使用します。</p>
+<div class="row"><small>無負荷・残圧なしで実行</small><button id="zero">ゼロ点校正</button></div>
+<p id="notice" role="status"></p></fieldset></details>
+<details><summary>Wi-Fi 設定</summary>
+<form id="form"><p>espresso の新しいパスワードは次回起動時から有効です。</p>
+<label>半角英数字・記号 8〜63文字<input id="key" type="password" required minlength="8" maxlength="63" pattern="[ -~]{8,63}"></label>
+<button>保存</button></form></details>
+</div>
+<footer>
+<p id="status" role="alert"></p><p id="reason" role="status"></p>
+<div class="actions"><button id="start" disabled><svg viewBox="0 0 24 24"><path d="M5 3L21 12 5 21Z"/></svg><span>抽出開始</span></button><button id="stop" disabled><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>停止</button></div>
+</footer>
+</main>
+<script>
+(()=>{
+ const phase=(name,value,seconds,ramp=false,weight=0)=>({name,value,ms:seconds*1000,ramp,weight,bar:true,until:0})
+ const profiles=[{name:'Balanced 14g',steps:[phase('蒸らし',3,5),phase('昇圧',8.5,4,true),phase('抽出',8.5,8),phase('減圧',6,10,true),phase('仕上げ',6,12,false,28)]},{name:'クラシック 9 bar',steps:[phase('抽出',9,30)]},{name:'プリインフュージョン',steps:[phase('蒸らし',3,8),phase('抽出',9,24)]},{name:'減圧 9 → 6 bar',steps:[phase('抽出',9,12),phase('減圧',6,18,true)]},{name:'DOT 36 g',steps:[phase('蒸らし',3,8),phase('抽出',9,40,false,36)]}]
+ const plans={kp:8,ki:3,drip:1.5,rev:1,profiles},shots={}
+ const now=()=>Math.round(performance.now())
+ let n=0,saved=0,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
+ const reply=(v,status=200)=>new Response(v===undefined?null:JSON.stringify(v),{status})
+ window.fetch=async (path,opt={})=>{
+   if(path==='/plans'){
+    if(opt.method==='POST'){
+      const x=JSON.parse(opt.body.get('change'))
+      if(x.op==='save')profiles[x.i]=x.p
+      if(x.op==='erase')profiles.splice(x.i,1)
+      if(x.op==='gains')for(const k of ['kp','ki','drip'])plans[k]=x[k]
+      plans.rev++;return reply(undefined,204)
+    }
+    return reply(plans)
+   }
+   if(path==='/dot')return reply({version:'デモ',stage:'stream',scans:1,devices:1,attempts:1,notifications:n,weights:n,unit:'g',trailer:'0000',errors:0,lastError:0})
+   if(path==='/storage')return reply({mounted:true,total:1441792,used:84356+JSON.stringify(shots).length,files:[]})
+   if(path==='/shots')return reply(Object.keys(shots).map(Number))
+   if(path.startsWith('/shot?id=')){
+     const id=path.split('=')[1]
+     if(opt.method==='DELETE'){delete shots[id];return reply(undefined,204)}
+     return reply(shots[id])
+   }
+   return reply(undefined,403)
+ }
+ function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=now();code=reason}
+ window.WebSocket=class {
+   constructor(){this.readyState=1;setTimeout(()=>this.onmessage({data:'{"client":1}'}),10)
+   this.timer=setInterval(()=>{
+     const t=now(),plan=profiles[profileId]
+     let power=0,target=null,stage=''
+     if(start!==null){
+       elapsed=t-start;let ms=elapsed
+       if(plan){
+        phaseId=0
+        while(phaseId<plan.steps.length-1&&ms>=plan.steps[phaseId].ms)ms-=plan.steps[phaseId++].ms
+        const s=plan.steps[phaseId],last=plan.steps[phaseId-1]?.value||0
+        const v=s.ramp?last+(s.value-last)*Math.min(1,ms/s.ms):s.value
+        stage=s.name;target=s.bar?v:null
+        power=Math.min(100,Math.max(0,Math.round((s.bar?v*8.25:v)+Math.sin(t*.031)*2)))
+        if(ms>=s.ms)halt('done')
+       }else{stage='手動';power=manual}
+       p+=((target??power/8.25)-p)*.17+Math.sin(t/18)*.085
+       if(elapsed>4700)g+=.05*p*.16
+       if(plan?.steps.at(-1).weight&&g>=plan.steps.at(-1).weight-plans.drip)halt('weight')
+       if(elapsed>120000)halt('time')
+       samples.push([elapsed,Math.max(0,p),power,g])
+     }else{p*=.8;if(stopAt!==null){
+       if(t-stopAt>3000){shots[++saved]={samples,final_g:g,stop:code,name:plan?.name||'手動'};stopAt=null}
+       else{g+=.025;samples.push([t-stopAt+elapsed,p,0,g])}
+     }}
+     const run=start!==null,post=stopAt!==null;n++
+     this.onmessage({data:JSON.stringify({id:saved,saved,save:saved?'saved':'idle',t,p:Math.max(0,p),power:run?power:0,stage:run?stage:'',g,ble:'ok',rx:n,wg:n,unit:0,link:'stream',err:0,hz:50,instant:p,startState:run||post?'busy':p>=1?'pressure':'ready',sensorV:.5+p/4,zeroV:.5,zRaw:n*6,zLast:642,zSkip:n,zLoss:0,zFault:0,zTest:true,zInit:true,ready:!run&&!post&&p<1,owner:run?1:0,elapsed,rec:run||post,post,why:code,token:42,rev:plans.rev,profileId,phaseId,target})})
+    },50)}
+   send(data){
+    const d=JSON.parse(data)
+    if(d.cmd==='tare')g=0
+    if(d.cmd==='start'){start=now();code='run';profileId=d.index;manual=d.power;samples=[];elapsed=0}
+    if(d.cmd==='set'){manual=d.power;if(!manual)halt('stop')}
+    if(d.cmd==='stop')halt('stop')
+   }
+   close(){clearInterval(this.timer);this.readyState=3}
+ }
+})()
+
+</script>
+<script>
+const $=id=>document.getElementById(id)
+let points=[],stored=[],lastId,selected,lastUpdate=0
+let screen='brew',preview=true,trace=[],base=0,phaseKey='',plotStamp=0
+function go(name){
+  if(name==='recipes'&&screen!==name&&!dirty&&current()&&$('editPick').value!==$('mode').value){
+    $('editPick').value=$('mode').value;edit()
+  }
+  screen=name
+  for(const section of document.querySelectorAll('.screen'))section.hidden=section.id!==name
+  for(const b of document.querySelectorAll('[data-screen]'))b.setAttribute('aria-pressed',b.dataset.screen===name)
+  if(name==='history'){list();storage()}
+  window.scrollTo(0,0);render();redraw()
+}
+for(const b of document.querySelectorAll('[data-screen]'))b.onclick=()=>go(b.dataset.screen)
+function draw(id,rows,from,to,planned=false){
+ const el=$(id),w=el.clientWidth,h=el.clientHeight,d=Math.min(devicePixelRatio||1,3)
+ if(!w||!h)return
+ if(el.width!==Math.round(w*d)||el.height!==Math.round(h*d)){el.width=Math.round(w*d);el.height=Math.round(h*d)}
+ const c=el.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h)
+ const l=25,r=w-27,top=15,b=h-24,x=t=>l+(r-l)*(t-from)/Math.max(1,to-from),y=p=>b-(b-top)*p/16
+ const line=(x1,y1,x2,y2,color)=>{c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.strokeStyle=color;c.stroke()}
+ c.font='11px system-ui';c.lineWidth=1;c.setLineDash([])
+ for(let j=0;j<=4;j++){
+   const yy=y(4*j)
+   line(l,yy,r,yy,'#323b44')
+   c.fillStyle='#8acdb3';c.textAlign='right';c.fillText(j*4,l-7,yy+3)
+   c.fillStyle='#d7b28a';c.textAlign='left';c.fillText(j*25,r+5,yy+3)
+ }
+ const div=w<340?4:6
+ c.textAlign='center';c.fillStyle='#9daab8'
+ for(let i=0;i<=div;i++){
+   let t=from+(to-from)*i/div
+   line(x(t),top,x(t),b,'#262f39')
+   c.fillText(+(t/1000).toFixed(1)+'s',x(t),h-4)
+ }
+ c.save();c.beginPath();c.rect(l-1,top-3,r-l+2,b-top+6);c.clip()
+ const colors=['','#61e1ac','#ffad52','#70caff','#e3e8ef']
+ for(let col of [2,3,1,4]){
+   let last=null,xx,yy
+   c.beginPath();c.lineWidth=col===4?1.5:2;c.lineJoin='round';c.lineCap='round';c.setLineDash(col===4?[4,5]:[])
+   for(const a of rows){
+     const t=a[0],v=a[col]
+     if(v==null||t<from||t>to){last=null;continue}
+     xx=x(t);yy=y(col===1||col===4?v:Math.max(0,Math.min(100,v))*.16)
+     if(last===null||(!planned&&t-last>250))c.moveTo(xx,yy)
+     else c.lineTo(xx,yy)
+     last=t
+   }
+   c.strokeStyle=colors[col];c.stroke()
+   if(!planned&&last!=null&&col!==4){c.fillStyle=colors[col];c.beginPath();c.arc(xx,yy,3,0,7);c.fill()}
+ }
+ c.restore()
+}
+function plannedRows(p){
+ let time=0,prev,rows=[]
+ for(const s of p.steps){
+  const v=s.ramp?(prev&&s.bar===prev.bar?prev.value:null):s.value
+  const point=q=>[time,s.bar?q:null,s.bar?null:q]
+  rows.push(point(v??(prev?null:0)))
+  time+=s.ms;rows.push(point(s.value))
+  prev=s
+ }
+ return rows
+}
+function redraw(){
+ const end=points.at(-1)?.[0]||0,p=current()
+ if(screen==='brew'){
+  const during=!!(frame?.owner||frame?.post),plan=preview&&p&&!during
+  $('targetKey').hidden=!during||!trace.some(a=>a[4]!=null)
+  $('massKey').hidden=!!plan
+  if(plan){
+    const rows=plannedRows(p)
+    $('scopeLabel').textContent='目標曲線 · 上限時間で表示'
+    draw('live',rows,0,rows.at(-1)[0],true)
+  }else if(during){
+    const right=Math.min(125000,Math.max(30000,Math.ceil((end-base+1)/15000)*15000))
+    $('scopeLabel').textContent='抽出経過 · 秒'
+    draw('live',trace,0,right)
+  }else{
+    $('scopeLabel').textContent='直近 60 秒'
+    draw('live',points.map(([t,p,o],i)=>[t-end,p,o,masses[i]]),-60000,0)
+  }
+ }else if(screen==='history'&&stored.length)draw('plot',stored,0,stored.at(-1)[0]||1)
+}
+let masses=[]
+window.onresize=redraw
+async function api(path,options={}){
+  const response=await fetch(path,{cache:'no-store',...options})
+  if(response.status===422)throw Error('圧力 0.1〜13 bar、出力 0〜100%、重量 1〜500 g、滴下補正 0〜10 g と各入力値を確認してください。')
+  if(!response.ok)throw Error('操作できません。接続・記録状態・空き容量を確認してください。')
+  return response
+}
+const saveReasons={mount:'保存領域を開けません',open:'一時ファイルを開けません',write:'書き込みが完了しませんでした',verify:'保存サイズの確認に失敗しました',rename:'履歴ファイル名を確定できません',conflict:'既存の履歴と番号が重なっています',encode:'履歴をJSONに変換できません',empty:'記録データがありません'}
+let job=false,lastStorage='',storageSeq=0
+const kb=n=>(n/1024).toFixed(1)+' KiB'
+$('saveTrace').onclick=()=>{
+  if(!points.length)return
+  const report={fw:'DOT v3.4',columns:['uptime_ms','mean_bar','power_pct','instant_bar','sensor_V','zero_V','hz'],samples:points}
+  fileDownload(new Blob([JSON.stringify(report)],{type:'application/json'}),'pressure-'+Date.now()+'.json')
+}
+function fileDownload(blob,name){
+ const a=document.createElement('a'),url=URL.createObjectURL(blob)
+ a.href=url;a.download=name;document.body.append(a);a.click();a.remove()
+ setTimeout(()=>URL.revokeObjectURL(url),30000)
+}
+async function storage(){
+ const seq=++storageSeq
+ if(frame?.rec){$('space').textContent='記録終了後に更新できます。';return}
+ try{
+  const d=await (await api('/storage')).json()
+  if(seq!==storageSeq)return
+  $('space').textContent=d.mounted?'空き目安 '+kb(Math.max(0,d.total-d.used))+' ／ 全体 '+kb(d.total):'本体の保存領域を開けません'
+  const el=$('recovery');el.replaceChildren()
+  if(d.files.length)el.textContent='以前の一時ファイルが残っています。途中までの記録の可能性があります。'
+  for(const [id,size] of d.files){
+   const a=document.createElement('a')
+   a.href='/recover?id='+id;a.download='recovery-'+id+'.tmp'
+   a.textContent=(id?'一時ファイル #'+id:'旧版の一時ファイル')+' を保存　'+kb(size)
+   el.append(a)
+  }
+ }catch(e){if(seq===storageSeq)$('space').textContent='容量を取得できません。記録終了後に更新してください。'}
+}
+function storageState(f){
+ const tag=[f.held,f.saved,f.save,f.err].join('/')
+ if(!f.rec&&tag!==lastStorage){lastStorage=tag;storage()}
+ $('warn').textContent=[f.err===1?'プロファイルを読めず初期設定を使用中です。':f.err===2?'保存領域を開けません。':'',
+  f.held?'本体に未保存。'+(saveReasons[f.save]||'保存に失敗しました')+'。':f.save==='empty'?saveReasons.empty:''].filter(Boolean).join(' ')
+ $('saved').textContent=f.held?'電源を切るとRAM内の記録が消えます。先にスマホへ保存してください。':
+  f.post?'停止後のデータを記録中です。':f.rec?'':f.saved?'ショット #'+f.saved+' を本体に保存しました'+(f.partial?'（測定中断まで）':''):''
+ $('rescue').hidden=!f.held
+}
+async function recoveryAction(action){
+ const key=frame?.held
+ if(!key||job||!fresh())return
+ if(action==='discard'&&!confirm('未保存のRAM記録を破棄しますか？ スマホにファイルが保存されたことを確認してください。'))return
+ job=true
+ const buttons=$('rescue').querySelectorAll('button')
+ buttons.forEach(b=>b.disabled=true)
+ try{
+  if(action==='download'){
+   let doc,rows=[]
+   do{
+    const data=await (await api('/unsaved?key='+key+'&from='+rows.length)).json()
+    if(!doc)doc=data
+    if(!Array.isArray(data.samples)||!data.samples.length||!Number.isInteger(data.count)||data.count!==doc.count||data.count>2700)throw Error()
+    rows.push(...data.samples)
+    $('rescueInfo').textContent=rows.length+' / '+doc.count+' 点を取得'
+   }while(rows.length<doc.count)
+   if(rows.length!==doc.count)throw Error()
+   doc.samples=rows
+   fileDownload(new Blob([JSON.stringify(doc)],{type:'application/json'}),'shot-unsaved-'+key+'.json')
+   $('rescueInfo').textContent='ダウンロード先で確認してください。RAMにも残しています。'
+  }else{
+   await api('/unsaved',{method:'POST',body:new URLSearchParams({key,action})})
+   $('rescueInfo').textContent=''
+   storage()
+  }
+ }catch(e){$('rescueInfo').textContent=action==='download'?'取得できません。再接続してもう一度お試しください。':'処理に失敗しました。履歴欄で空き容量を確認してください。';storage()}
+ finally{job=false;buttons.forEach(b=>b.disabled=false)}
+}
+for(const b of $('rescue').querySelectorAll('button'))b.onclick=()=>recoveryAction(b.dataset.act)
+
+async function show(id){
+  const url='/shot?id='+id
+  const data=await (await api(url)).json();stored=data.samples
+  selected=id
+  $('detail').hidden=false
+  $('name').textContent='ショット #'+id+'　'+(stored[stored.length-1][0]/1000).toFixed(1)+'秒　最大 '+stored.reduce((m,r)=>Math.max(m,r[1]),0).toFixed(2)+' bar'+(data.final_g!=null?'　最終 '+data.final_g.toFixed(1)+' g':'')+'　'+(data.name||'')+' '+(reasons[data.stop]||'')
+  $('download').href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));$('download').download='shot-'+id+'.json'
+  redraw();$('detail').scrollIntoView({block:'nearest'})
+}
+$('close').onclick=()=>{stored=[];selected=null;$('detail').hidden=true}
+async function list(){
+  const el=$('list')
+  try{
+    const ids=await (await api('/shots')).json()
+    el.textContent=ids.length?'':'記録はまだありません'
+    for(const id of ids.sort((a,b)=>b-a)){
+      const row=document.createElement('div');row.className='row'
+      const open=document.createElement('button'),del=document.createElement('button')
+      open.textContent='ショット #'+id;del.textContent='削除'
+      open.onclick=()=>show(id).catch(e=>alert(e.message))
+      del.onclick=async()=>{
+        if(!confirm('ショット #'+id+' を削除しますか？'))return
+        try{
+          await api('/shot?id='+id,{method:'DELETE'})
+          if(selected===id)$('close').click()
+          list();storage()
+        }catch(e){alert(e.message)}
+      }
+      row.append(open,del);el.append(row)
+    }
+  }catch(e){el.textContent='履歴を読み込めません'}
+}
+$('reload').onclick=()=>{list();storage()}
+$('zero').onclick=async()=>{
+  if(!confirm('ポンプ停止・残圧なしを確認しましたか？'))return
+  try{await api('/zero',{method:'POST'});$('notice').textContent='ゼロ点を保存しました'}
+  catch(e){$('notice').textContent='校正できません。無負荷でセンサーの接続と出力を確認してください。'}
+}
+$('form').onsubmit=async e=>{
+  e.preventDefault()
+  try{
+    await api('/password',{method:'POST',body:new URLSearchParams({key:$('key').value})})
+    $('key').value='';alert('保存しました。次の起動から有効です。')
+  }catch(e){alert(e.message)}
+}
+let cfg,ws,me=0,frame,requested=0
+const reasons={partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'ゼロクロス異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止'}
+const bleLabels={search:'DOT を検索中',unit:'DOT 単位を確認中',oz:'DOT を g に変更してください',wait:'DOT 計測待ち',tare:'風袋引き中',fail:'風袋引き失敗',ok:'DOT 接続中',invalid:'DOT データ異常'}
+const links={init:'Bluetooth 初期化中',scan:'DOT を検索中',unnamed:'名前なしの機器あり。DOT を白の高速点滅にしてください',missing:'DOT 未検出',connect:'DOT に接続中',model:'機種を確認中',noModel:'機種を読み取れません',other:'型番が TES017 と異なります',gatt:'通信機能を確認中',noService:'FFF0 が見つかりません',noChar:'FFF1 / FFF2 が見つかりません',subscribe:'通知を準備中',noNotify:'通知の登録に失敗',stream:'DOT 通知待ち',silent:'通知が15秒間ありません',write:'コマンド送信失敗',lost:'Bluetooth 切断',memory:'Bluetooth 起動失敗',retry:'接続失敗・再試行中'}
+const issues=['なし','CRC 不一致','過負荷','風袋引き失敗','長さ不正','測定範囲外','単位応答異常','ヘッダー不正']
+async function diagnose(){
+  try{
+    const d=await (await api('/dot')).json()
+    $('debug').textContent=[
+      d.version+' · '+(d.stage==='stream'&&d.notifications?'DOT 通知を受信':(links[d.stage]||d.stage)),
+      '検索 '+d.scans+' 回　周辺 '+d.devices+' 台　接続試行 '+d.attempts+' 回',
+      '通知 '+d.notifications+' 件　重量 '+d.weights+' 件　単位 '+d.unit+'　末尾 '+d.trailer,
+      '受信エラー '+d.errors+' 件　直近 '+(issues[d.lastError]||'なし'),
+      d.rejected?'受信値 '+d.rejected:'',
+      d.failure?'前回の接続エラー '+(links[d.failure]||d.failure)+' '+(d.code||''):''
+    ].filter(Boolean).join('\n')
+  }catch(e){$('debug').textContent='診断を取得できません。Wi-Fi 接続を確認してください。'}
+}
+$('diagnose').ontoggle=()=>{if($('diagnose').open)diagnose()}
+$('refreshDot').onclick=diagnose
+$('useGram').onclick=()=>send('grams')
+const fresh=()=>frame&&ws?.readyState===1&&Date.now()-lastUpdate<800
+const current=()=>cfg?.profiles[+$('mode').value]
+function send(cmd,extra={}){
+  if(!ws||ws.readyState!==1||(!fresh()&&cmd!=='stop'))return
+  ws.send(JSON.stringify({cmd,t:frame?.t,token:frame?.token,...extra}))
+}
+function dashboard(f,run,own,manual,p,w){
+ const busy=run||!!requested
+ document.body.classList.toggle('running',run)
+ $('mode').disabled=busy||!!f.rec||!cfg
+ $('manual').hidden=!manual
+ $('speed').disabled=(run&&(!own||f.profileId>=0||f.stage!=='手動'))||!!requested||!!f.post
+ $('less').disabled=$('speed').disabled||+$('speed').value<=0
+ $('more').disabled=$('speed').disabled||+$('speed').value>=100
+ $('percent').textContent=$('speed').value+' %'
+ $('picked').textContent=p?.name||(manual?'手動':'読み込み中…')
+ $('recipeInfo').hidden=!p
+ $('switchView').hidden=busy||!!f.post
+ $('switchView').textContent=preview?'実測に戻る':'目標を見る'
+ $('goal').textContent=w?'目標 '+w+' g':''
+ $('progress').hidden=!w
+ $('progress').firstElementChild.style.width=(w?Math.min(100,Math.max(0,(f.g||0)*100/w)):0)+'%'
+ const key=[cfg?.rev,$('mode').value,run?f.phaseId:-1,p?.name].join('|')
+ if(key!==phaseKey){
+   phaseKey=key;$('desc').replaceChildren()
+   if(p){
+    let time=0
+    p.steps.forEach((s,i)=>{
+      const el=document.createElement('div'),b=document.createElement('b')
+      b.textContent=s.name
+      const cond=s.until?'≥ '+s.until+' bar':s.weight?s.weight+' g':''
+      const set=document.createElement('span'),limit=document.createElement('span')
+      set.textContent=(s.ramp?'→':'')+s.value+(s.bar?' bar':'%')
+      limit.textContent=(cond?'最大':'')+s.ms/1000+'秒'
+      el.append(b,set,limit)
+      if(s.until){const until=document.createElement('span');until.textContent=cond;el.append(until)}
+      el.title=[s.name,set.textContent,limit.textContent,cond].filter(Boolean).join(' · ')
+      if(run&&i===f.phaseId)el.className='now'
+      $('desc').append(el);time+=s.ms
+    })
+    $('summary').textContent=(p.steps.some(s=>s.until||s.weight)?'最長 ':'合計 ')+time/1000+'秒'+(w?' · 停止判定 '+Number((w-cfg.drip).toFixed(1))+' g':'')
+    const active=$('desc').querySelector('.now')
+    if(active)$('desc').scrollLeft=active.offsetLeft-$('desc').offsetLeft
+   }
+ }
+ $('editFields').disabled=$('tuning').disabled=busy||!!f.rec||!cfg
+ // Keep stop reachable through zero-output phases and stale telemetry,
+ // even on a second phone. Post-shot logging by itself is not a run.
+ $('stop').disabled=!(ws?.readyState===1&&busy)
+ $('stop').parentElement.hidden=screen!=='brew'&&!busy
+ $('tare').disabled=busy||!!f.rec||!fresh()||!['ok','fail'].includes(f.ble)
+}
+function render(){
+  const f=frame||{},own=f.owner===me&&me!==0,run=!!f.owner,manual=$('mode').value==='-1'
+  const p=current(),w=p?.steps.at(-1).weight||0
+  dashboard(f,run,own,manual,p,w)
+  const blocked=f.startState==='pressure'
+  const pressureReason='圧力待ち　'+(f.instant>=1&&f.p>=1?'瞬時値・平均値':f.instant>=1?'瞬時値':'平均値')+'が1.00 bar以上'
+  $('zero').disabled=!fresh()||run||!!f.rec||blocked||f.instant>=.5||f.p>=.5||f.startState==='samples'||f.p==null||f.instant==null
+  let problem=!fresh()?'接続待ち':f.held?'未保存の履歴を確認してください':!f.zInit||!f.zTest?'Z-C 初期化エラー':f.p==null||f.startState==='sensor'?'圧力センサーを確認してください':
+    f.post?'停止後の記録を保存中':f.startState==='samples'?'圧力測定の安定待ち':blocked?pressureReason+(!f.hz?' · ゼロクロス信号待ち':''):!f.hz?'ゼロクロス信号待ち':!cfg||cfg.rev!==f.rev?'設定を読み込み中':
+    f.rec?'記録中':!f.ready?'残圧または測定の安定待ち':w&&(f.ble!=='ok'||f.g==null||Math.abs(f.g)>.3)?'DOT 接続後、風袋引きしてください':manual&&!+$('speed').value?'設定出力を選んでください':''
+  $('start').disabled=screen!=='brew'||!!problem||run||!!requested||!me
+  const link=ws?.readyState===1
+  const note=run?(!fresh()?'通信遅延 · 抽出状態を確認':own?(p&&f.phaseId>=0?'フェーズ '+(f.phaseId+1)+' / '+p.steps.length+'　'+f.stage:'手動抽出中'):'ほかの端末で抽出中'):requested?'開始を確認中…':screen==='brew'?[reasons[f.why],problem].filter(Boolean).join(' · ')||'抽出準備完了':''
+  $('reason').textContent=link?note:'再接続中 · 機器の状態を確認してください'
+  $('reason').classList.toggle('ok',link&&fresh()&&!problem&&!requested&&!reasons[f.why])
+  $('start').querySelector('span').textContent=run?'抽出中':requested?'確認中…':'抽出開始'
+  document.querySelector('footer').hidden=screen!=='brew'&&!run&&!requested&&!$('status').textContent&&link
+
+}
+$('mode').onchange=()=>{preview=false;render();redraw()}
+$('jump').onclick=()=>go('brew')
+$('switchView').onclick=()=>{preview=!preview;render();redraw()}
+for(const [id,d] of [['less',-1],['more',1]])$(id).onclick=()=>{
+  if($('speed').disabled)return
+  $('speed').value=+$('speed').value+d
+  $('speed').oninput()
+}
+$('speed').oninput=()=>{
+  render()
+  if(frame?.owner===me&&me)send('set',{power:+$('speed').value})
+}
+$('start').onclick=()=>{
+  if($('start').disabled||!fresh())return
+  preview=false;send('start',{index:+$('mode').value,power:+$('speed').value,rev:cfg.rev})
+  requested=Date.now();$('status').textContent='';render()
+}
+$('stop').onclick=()=>{if($('stop').disabled)return;send('stop');requested=0;$('speed').value=0;render()}
+$('tare').onclick=()=>send('tare')
+function addStage(s={name:'抽出',bar:true,value:9,ms:25000}){
+  if($('steps').childElementCount>=8)return
+  const el=document.createElement('article')
+  el.innerHTML='<div class="row"><input aria-label="フェーズ名" maxlength="16"><button type="button">削除</button></div>'+
+    '<div class="grid"><label>制御<select><option>圧力 bar</option><option>出力 %</option></select></label><label>設定値<input type="number" step=".1"></label>'+
+    '<label>遷移<select><option>即時</option><option>直線</option></select></label><label>秒数・上限<input type="number" step=".1"></label>'+
+    '<label>終了条件<select><option>時間</option><option>圧力 ≧ bar</option><option>重量 g</option></select></label><label>到達値<input type="number" step=".1"></label></div>'
+  const [name,bar,v,ramp,sec,kind,goal]=el.querySelectorAll('input,select')
+  name.value=s.name;bar.selectedIndex=s.bar?0:1;v.value=s.value;ramp.selectedIndex=s.ramp?1:0;sec.value=s.ms/1000
+  kind.selectedIndex=s.weight?2:s.until?1:0;goal.value=s.weight||s.until||''
+  kind.onchange=()=>{goal.disabled=!kind.selectedIndex};kind.onchange()
+  el.querySelector('button').onclick=()=>el.remove()
+  el.read=()=>{
+    if(!name.value.trim()||!v.value||!sec.value||+sec.value<.5||kind.selectedIndex&&!(+goal.value>0))throw Error('フェーズ名、設定値、秒数、到達値を確認してください。')
+    return {name:name.value.trim(),bar:!bar.selectedIndex,value:+v.value,ramp:!!ramp.selectedIndex,ms:Math.round(+sec.value*1000),until:kind.selectedIndex===1?+goal.value:0,weight:kind.selectedIndex===2?+goal.value:0}
+  }
+  $('steps').append(el)
+}
+let dirty=false
+$('editFields').addEventListener('input',e=>{if(e.target!==$('editPick'))dirty=true})
+$('editFields').addEventListener('click',e=>{if(e.target.closest('#add,#copy,article button'))dirty=true})
+function edit(){
+  dirty=false
+  const p=cfg?.profiles[+$('editPick').value]
+  $('pname').value=p?.name||'';$('steps').replaceChildren()
+  if(p)p.steps.forEach(addStage);else addStage()
+  $('copy').disabled=!p||cfg.profiles.length>=8;$('erase').disabled=!p
+}
+$('add').onclick=()=>addStage();$('editPick').onchange=edit
+let loading=false
+async function load(index){
+  if(loading)return
+  loading=true
+  try{
+    const data=await (await api('/plans')).json()
+    const mode=index??(!cfg?0:+$('mode').value)
+    cfg=data
+    $('mode').replaceChildren(new Option('手動','-1'));$('editPick').replaceChildren()
+    cfg.profiles.forEach((p,i)=>{for(const id of ['mode','editPick'])$(id).add(new Option(p.name,i))})
+    if(cfg.profiles.length<8)$('editPick').add(new Option('＋ 新規作成',cfg.profiles.length))
+    if(cfg.profiles[mode]){$('mode').value=mode;$('editPick').value=mode}
+    for(const key of ['kp','ki','drip'])$(key).value=cfg[key]
+    phaseKey='';edit();render();redraw()
+  } catch(e){$('status').textContent=e.message;render()}
+  finally{loading=false}
+}
+async function change(op){
+  try{
+    let i=+$('editPick').value,body={op,rev:cfg.rev,i}
+    if(op==='save'){
+      const steps=Array.from($('steps').children,e=>e.read())
+      if(!steps.length||!$('pname').value.trim()||steps.reduce((v,s)=>v+s.ms,0)>120000||steps.some((s,j)=>s.weight&&j!==steps.length-1))throw Error('名前・フェーズ・合計秒数を確認してください。重量条件は最後のフェーズだけで使えます。')
+      body.p={name:$('pname').value.trim(),steps}
+    }
+    if(op==='erase'&&!confirm('このプロファイルを削除しますか？'))return
+    if(op==='gains')for(const key of ['kp','ki','drip']){if(!$(key).value)throw Error('設定を入力してください');body[key]=+$(key).value}
+    await api('/plans',{method:'POST',body:new URLSearchParams({change:JSON.stringify(body)})})
+    await load(op==='gains'?undefined:op==='erase'?-1:i)
+    $('status').textContent='設定を保存しました';render();setTimeout(()=>{$('status').textContent='';render()},2200)
+  }catch(e){$('status').textContent=e.message;render()}
+}
+for(const key of ['save','erase','gains'])$(key).onclick=()=>change(key)
+$('copy').onclick=()=>{$('editPick').value=cfg.profiles.length;$('pname').value=$('pname').value.slice(0,16)+' 複製';$('copy').disabled=$('erase').disabled=true;$('pname').focus()}
+function connect(){
+  cfg=null;load()
+  ws=new WebSocket('ws://'+location.host+'/ws')
+  lastUpdate=Date.now()
+  const timer=setInterval(()=>{
+    if(Date.now()-lastUpdate>2000)ws.close()
+    if(frame?.owner===me&&me)send('beat')
+    if(requested&&Date.now()-requested>1400){requested=0;send('stop');$('status').textContent='開始できません。接続と測定値を確認してください。'}
+    if(!cfg||(fresh()&&cfg.rev!==frame.rev))load()
+    render()
+  },500)
+  ws.onmessage=e=>{
+    const f=JSON.parse(e.data)
+    if(f.client){me=f.client;return}
+    if(f.owner)requested=0
+    if(frame?.owner&&!f.owner)$('speed').value=0
+    if(f.owner && !frame?.owner){
+      base=f.t-f.elapsed;trace=[];preview=false
+      if(screen!=='brew')go('brew')
+    }
+    if(f.owner&&Number.isInteger(f.profileId)&&(f.profileId===-1||cfg?.profiles[f.profileId]))$('mode').value=f.profileId
+    if(f.post&&!frame?.rec){base=f.t-f.elapsed;trace=[]}
+    if(f.rec)trace.push([f.t-base,f.p,f.power,f.g,f.target])
+    frame=f;lastUpdate=Date.now()
+    const {t,p,rec,err,id}=f
+    if(points.length&&t<points[points.length-1][0]){points=[];masses=[]}
+    points.push([t,p,f.power,f.instant,f.sensorV,f.zeroV,f.hz])
+    masses.push(f.g)
+    while(points.length&&t-points[0][0]>60000){points.shift();masses.shift()}
+    const bar=v=>Number.isFinite(v)?v.toFixed(3)+' bar':'—'
+    $('instant').textContent=bar(f.instant)
+    $('mean').textContent=bar(p)
+    $('volts').textContent=f.sensorV==null||f.zeroV==null?'—':f.sensorV.toFixed(4)+' / '+f.zeroV.toFixed(4)+' V'
+    $('pBrief').textContent=f.owner?'抽出中':f.post?'停止後':p==null?'センサー確認':f.startState==='pressure'?'1.00 bar以上':f.startState==='samples'?'測定中':''
+    $('saveTrace').disabled=!points.length
+    $('value').textContent=p==null?'—':p.toFixed(2)
+    $('state').textContent=rec?'● 記録中':'● 接続中'
+    $('power').textContent=f.power
+    $('elapsed').textContent=(f.elapsed/1000).toFixed(1)
+    $('sync').textContent=f.hz?'Z-C '+f.hz+' Hz':'Z-C —'
+    $('zBrief').textContent=!f.zTest||!f.zInit?'初期化エラー':'有効 · 除外 '+f.zSkip+' 件'
+    $('zInfo').textContent=[
+      '記録再生テスト　'+(f.zTest?'OK':'未完了または失敗')+'　初期化 '+(f.zInit?'OK':'失敗'),
+      '実入力 '+f.zRaw+' 件　除外 '+f.zSkip+' 件',
+      '直近の除外間隔 '+(f.zSkip?f.zLast+' µs':'—'),
+      '異常間隔 '+f.zFault+' 件　同期喪失 '+f.zLoss+' 回',
+      '直前の基準から2,000 µs未満を最大2件除外。3件目は同期を解除します。'
+    ].join('\n')
+    $('ble').textContent=f.ble==='search'?(links[f.link]||bleLabels.search):f.ble==='invalid'?'DOT · '+(issues[f.fault]||'データ異常'):bleLabels[f.ble]
+    $('useGram').hidden=!!f.rec||f.link!=='stream'||f.unit===0||f.rx<5
+    $('grams').textContent=f.g==null?'—':f.g.toFixed(1)
+    $('stage').textContent=(f.stage||(f.post?'停止後の記録':f.startState==='pressure'?'圧力待ち':'待機中'))+(f.target!=null?' · '+f.target.toFixed(1)+' bar':'')
+    storageState(f)
+    if(id!==lastId){lastId=id;list()}
+    render()
+    if(screen==='brew'&&performance.now()-plotStamp>70){plotStamp=performance.now();redraw()}
+  }
+  ws.onclose=()=>{
+    clearInterval(timer);me=requested=0;frame=null
+    $('saveTrace').disabled=true;
+    $('state').textContent='再接続中…';$('stage').textContent='状態不明'
+    for(const id of ['value','power','grams','sync','ble','zBrief','zInfo','instant','mean','volts','pBrief'])$(id).textContent='—'
+    $('useGram').hidden=true;lastId=undefined;lastStorage='';points=[];trace=[];masses=[];preview=false;phaseKey='';render();redraw();setTimeout(connect,1000)
+  }
+}
+addEventListener('pagehide',()=>{if(requested||me&&frame?.owner===me)send('stop');ws?.close()})
+$('key').disabled=true;$('form').querySelector('button').disabled=true
+$('form').querySelector('p').textContent='デモではWi-Fi設定を変更できません。'
+$('zero').onclick=()=>alert('デモでは校正を行いません。')
+connect()
+</script></html>
