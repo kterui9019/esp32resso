@@ -43,8 +43,9 @@ const path=require('node:path')
       window.fitPosts=0
       window.fetch=async(path,opt)=>{
         if(opt?.method==='POST')window.fitPosts++
-        const second=path==='/shot?id=3'
+        const second=path==='/shot?id=4'
         const response=await mock(second?'/shot?id=1':path,opt)
+        if(path==='/shots')return new Response(JSON.stringify([...(await response.json()),4]))
         if(!second&&path!=='/shot?id=1')return response
         const data=await response.json()
         for(const s of data.samples){
@@ -70,7 +71,7 @@ const path=require('node:path')
 
     // The first run lost flow. Only the second record supplies the cap.
     await page.click('#calRefresh')
-    await page.waitForSelector('#calMaxShot option[value="3"]',{state:'attached'})
+    await page.waitForSelector('#calMaxShot option[value="4"]',{state:'attached'})
     assert.equal(await page.inputValue('#calMaxShot'),'')
     await page.selectOption('#calShot','1')
     await page.fill('#fixed','5')
@@ -86,14 +87,27 @@ const path=require('node:path')
     assert.equal(prompts,0)
     page.off('dialog',cancel)
     assert.deepEqual(await fields(),beforePair)
-    await page.selectOption('#calMaxShot','3')
-    await Promise.all([page.waitForEvent('dialog').then(d=>d.dismiss()),page.click('#fitValve')])
+    await page.selectOption('#calMaxShot','4')
+    assert.equal(await page.inputValue('#calShot'),'1')
+    assert.equal(await page.inputValue('#calMaxShot'),'4')
+    const pairDialog=page.waitForEvent('dialog').then(async d=>{
+      const message=d.message()
+      await d.dismiss()
+      return message
+    })
+    try{
+      const [message]=await Promise.all([pairDialog,page.click('#fitValve')])
+      assert.match(message,/#1.*#4/)
+    }catch(e){
+      console.error('Pair confirmation',await page.textContent('#fitNotice'),issues)
+      throw e
+    }
     assert.deepEqual(await fields(),beforePair)
     page.once('dialog',d=>d.accept())
     await page.click('#fitValve')
     await text('fitNotice','反映')
     await text('fitNotice','#1')
-    await text('fitNotice','#3')
+    await text('fitNotice','#4')
     assert.deepEqual(await fields(),{...beforePair,pMax:'6.76',pLoad:'',qLoad:''})
     assert.equal(await page.evaluate(()=>window.fitPosts),0)
     await fits()
