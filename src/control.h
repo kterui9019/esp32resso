@@ -48,12 +48,14 @@ struct Profile {
 };
 inline float limit(float n, float lo, float hi) { return n < lo ? lo : n > hi ? hi : n; }
 struct Controller {
+  static constexpr float deliveryGrams = 2.f;
+  static constexpr uint32_t deliveryMs = 350, smallDipMs = 150;
   const Profile* profile = nullptr;
   int index = 0;
   uint32_t owner = 0, started = 0, since = 0, last = 0, heartbeat = 0, elapsed = 0;
   bool needsScale = false;
-  float correction = 1.5f, peak = 0, previousGrams = 0;
-  uint32_t weightSequence = 0;
+  float correction = 1.5f, peak = 0, previousGrams = 0, flowFloor = 0;
+  uint32_t weightSequence = 0, lowSince = 0, flowSince = 0;
   bool weightSuspect = false;
   float kp = 8, ki = 3, manual = 0, integral = 0, from = 0, target = 0;
   int output = 0;
@@ -80,8 +82,8 @@ struct Controller {
     filteredFlow = 0;
     if (p && !p->allowed(hydraulics)) return stop("model", now);
     needsScale = p && p->calibration;
-    peak = previousGrams = 0;
-    weightSequence = 0;
+    peak = previousGrams = flowFloor = 0;
+    weightSequence = lowSince = flowSince = 0;
     weightSuspect = false;
     if (p)
       for (int i = 0; i < p->count; i++)
@@ -98,6 +100,39 @@ struct Controller {
     from = p && p->steps[0].pressure ? fmaxf(0, bar - offsetFor(p->steps[0].mode)) : 0;
     reason = "run";
   }
+  const char* checkWeight(uint32_t now, const dot::Reading& reading) {
+    const float grams = reading.grams;
+    if (!isfinite(grams)) {
+      // Do not count across a data gap to establish or raise a peak.
+      flowFloor = previousGrams = 0;
+      return nullptr;
+    }
+    if (weightSequence == reading.sequence) return nullptr;
+    weightSequence = reading.sequence;
+    const bool low = grams < -1.f || grams < peak - 2.f;
+    if (low && !weightSuspect) lowSince = now;
+    // Allow a brief, small negative excursion only before delivery.
+    const bool allowDip = peak < deliveryGrams && grams > -3.f &&
+                          previousGrams > -3.f && now - lowSince < smallDipMs;
+    if (low && weightSuspect && !allowDip)
+      return grams < -1.f ? "scaleNegative" : "scaleDrop";
+    weightSuspect = low;
+
+    if (peak >= deliveryGrams) {
+      peak = fmaxf(peak, fminf(previousGrams, grams));
+    } else if (grams < deliveryGrams) {
+      flowFloor = 0;
+    } else if (flowFloor == 0) {
+      flowFloor = grams;
+      flowSince = now;
+    } else {
+      // A brief upward bump followed by zero must not look like cup removal.
+      flowFloor = fminf(flowFloor, grams);
+      if (now - flowSince >= deliveryMs) peak = flowFloor;
+    }
+    previousGrams = grams;
+    return nullptr;
+  }
   void update(uint32_t now, float raw, float bar, bool synced, float grams = NAN) {
     update(now, raw, bar, synced, dot::Reading{grams, grams, now, isfinite(grams) ? nullptr : "scale"});
   }
@@ -113,15 +148,8 @@ struct Controller {
     if (profile && profile->calibration && index == 6 && !isfinite(grams)) return stop("scaleData", now);
     if (needsScale && !profile->calibration && reading.stopGrams >= profile->steps[profile->count - 1].weight - correction - .0001f)
       return stop("weight", now);
-    if (needsScale && isfinite(grams) && weightSequence != reading.sequence) {
-      // The controller runs faster than BLE. Confirm dips and peaks using
-      // distinct measurements, without delaying a weight target or upper limit.
-      weightSequence = reading.sequence;
-      const bool low = grams < -1 || grams < peak - 2.f;
-      if (low && weightSuspect) return stop(grams < -1 ? "scaleNegative" : "scaleDrop", now);
-      weightSuspect = low;
-      peak = fmaxf(peak, fminf(previousGrams, grams));
-      previousGrams = grams;
+    if (needsScale) {
+      if (const char* fault = checkWeight(now, reading)) return stop(fault, now);
     }
     if (!synced) return stop("sync", now);
     if (elapsed >= 120000) return stop("time", now);
@@ -152,7 +180,7 @@ struct Controller {
       // produced no credible water mass at the group.
       if (profile->calibration && index == 6) {
         if (!isfinite(grams) || weightSuspect) return stop("scaleData", now);
-        if (grams < 2.f || peak < 2.f) return stop("dry", now);
+        if (grams < deliveryGrams || peak < deliveryGrams) return stop("dry", now);
       }
       const Stage* next = profile->steps + index;
       // Stay in the next stage's units, even when changing reference.

@@ -39,6 +39,32 @@ struct Fixture {
 
 int main() {
   for (bool cal : {true, false}) {
+    // Short dips and a multi-frame positive excursion while still near zero.
+    // Test both a fresh measurement each tick and repeated controller reads.
+    for (bool everyTick : {true, false}) {
+      Fixture wobble(cal);
+      const int trace[] = {0,-24,0,5,0,-16,-16,17,80,80,150,40,40,40,0,0,0};
+      unsigned t = 0;
+      int prev = 0;
+      for (int dg : trace) {
+        t += 50;
+        if (everyTick || dg != prev) wobble.feed(t,dg);
+        wobble.tick(t);
+        assert(wobble.pump.running() && wobble.pump.peak == 0);
+        prev = dg;
+      }
+      wobble.feed(t+50,cal ? 4500 : 345);
+      wobble.tick(t+50);
+      wobble.stopped(cal ? "calibration" : "weight");
+    }
+    Fixture large(cal);
+    large.feed(50,-30);
+    large.tick(50);
+    assert(large.pump.running());
+    large.feed(100,-140);
+    large.tick(100);
+    large.stopped("scaleNegative");
+
     Fixture limit(cal);
     limit.feed(50,0,true);
     limit.tick(50);
@@ -80,14 +106,43 @@ int main() {
   assert(neg.pump.running());
   neg.feed(150,-15);
   neg.tick(150);
+  assert(neg.pump.running());
+  neg.feed(200,-12);
+  neg.tick(200);
   neg.stopped("scaleNegative");
 
+  Fixture duplicate;
+  duplicate.feed(50,-20);
+  for (unsigned t = 50; t <= 250; t += 50) duplicate.tick(t);
+  duplicate.feed(300);
+  duplicate.tick(300);
+  assert(duplicate.pump.running());
+
+  Fixture held;
+  held.feed(50,50);
+  for (unsigned t = 50; t <= 450; t += 50) held.tick(t);
+  assert(held.pump.running() && held.pump.peak == 0);
+
+  Fixture interrupted;
+  for (unsigned t = 50; t <= 600; t += 50) {
+    interrupted.feed(t,50,t == 250);
+    interrupted.tick(t);
+    assert(interrupted.pump.running() && interrupted.pump.peak == 0);
+  }
+
   Fixture drop;
-  for (unsigned t = 50; t <= 200; t += 50) {
-    drop.feed(t,t <= 100 ? 50 : 29);
+  for (unsigned t = 50; t <= 500; t += 50) {
+    drop.feed(t,t <= 400 ? 50 : 29);
     drop.tick(t);
+    if (t < 500) assert(drop.pump.running());
   }
   drop.stopped("scaleDrop");
+  drop.pump.begin(1,500,&drop.p,0,0);
+  drop.feed(550,0);
+  drop.tick(550);
+  drop.feed(600,0);
+  drop.tick(600);
+  assert(drop.pump.running() && drop.pump.peak == 0);
   Fixture lost;
   lost.d.connected = false;
   lost.tick(50);
@@ -109,6 +164,12 @@ int main() {
   pressure.tick(50,10);
   pressure.stopped("calibration");
 
+  Fixture spike;
+  for (unsigned t = 50; t <= 48000; t += 50) {
+    spike.feed(t,t >= 47700 ? 100 : 0);
+    spike.tick(t);
+  }
+  spike.stopped("dry");
   Fixture last;
   for (unsigned t = 50; t <= 48000; t += 50) {
     last.feed(t, 50, t == 48000);
