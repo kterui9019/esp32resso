@@ -70,6 +70,13 @@ void homeRoutes() {
     doc["ap"]=ap;
     doc["configured"]=home::config.valid();
     doc["connected"]=online;
+    if (ap) {
+      const auto report=home::station.report(home::config.valid(),home::changing,online,
+                                             home::addressConflict(),home::associated(),millis());
+      doc["wifiState"]=report.state;
+      doc["wifiReason"]=report.reason;
+      doc["attempts"]=home::station.attempts;
+    }
     doc["ip"]=online?WiFi.localIP().toString():String();
     doc["mdns"]=online && home::mdns;
     doc["updating"]=updating();
