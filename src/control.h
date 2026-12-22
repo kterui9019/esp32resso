@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <math.h>
 #include "hydraulics.h"
+#include "dot.h"
 
 enum class Basis : uint8_t { Sensor, Fixed, Dynamic };
 inline const char* modeName(Basis m) {
@@ -47,11 +48,15 @@ struct Profile {
 };
 inline float limit(float n, float lo, float hi) { return n < lo ? lo : n > hi ? hi : n; }
 struct Controller {
+  static constexpr float deliveryGrams = 2.f;
+  static constexpr uint32_t deliveryMs = 350, smallDipMs = 150;
   const Profile* profile = nullptr;
   int index = 0;
   uint32_t owner = 0, started = 0, since = 0, last = 0, heartbeat = 0, elapsed = 0;
   bool needsScale = false;
-  float correction = 1.5f, peak = 0;
+  float correction = 1.5f, peak = 0, previousGrams = 0, flowFloor = 0;
+  uint32_t weightSequence = 0, lowSince = 0, flowSince = 0;
+  bool weightSuspect = false;
   float kp = 8, ki = 3, manual = 0, integral = 0, from = 0, target = 0;
   int output = 0;
   Hydraulics hydraulics;
@@ -77,7 +82,9 @@ struct Controller {
     filteredFlow = 0;
     if (p && !p->allowed(hydraulics)) return stop("model", now);
     needsScale = p && p->calibration;
-    peak = 0;
+    peak = previousGrams = flowFloor = 0;
+    weightSequence = lowSince = flowSince = 0;
+    weightSuspect = false;
     if (p)
       for (int i = 0; i < p->count; i++)
         if (p->steps[i].weight > 0) needsScale = true;
@@ -93,17 +100,57 @@ struct Controller {
     from = p && p->steps[0].pressure ? fmaxf(0, bar - offsetFor(p->steps[0].mode)) : 0;
     reason = "run";
   }
+  const char* checkWeight(uint32_t now, const dot::Reading& reading) {
+    const float grams = reading.grams;
+    if (!isfinite(grams)) {
+      // Do not count across a data gap to establish or raise a peak.
+      flowFloor = previousGrams = 0;
+      return nullptr;
+    }
+    if (weightSequence == reading.sequence) return nullptr;
+    weightSequence = reading.sequence;
+    const bool low = grams < -1.f || grams < peak - 2.f;
+    if (low && !weightSuspect) lowSince = now;
+    // Allow a brief, small negative excursion only before delivery.
+    const bool allowDip = peak < deliveryGrams && grams > -3.f &&
+                          previousGrams > -3.f && now - lowSince < smallDipMs;
+    if (low && weightSuspect && !allowDip)
+      return grams < -1.f ? "scaleNegative" : "scaleDrop";
+    weightSuspect = low;
+
+    if (peak >= deliveryGrams) {
+      peak = fmaxf(peak, fminf(previousGrams, grams));
+    } else if (grams < deliveryGrams) {
+      flowFloor = 0;
+    } else if (flowFloor == 0) {
+      flowFloor = grams;
+      flowSince = now;
+    } else {
+      // A brief upward bump followed by zero must not look like cup removal.
+      flowFloor = fminf(flowFloor, grams);
+      if (now - flowSince >= deliveryMs) peak = flowFloor;
+    }
+    previousGrams = grams;
+    return nullptr;
+  }
   void update(uint32_t now, float raw, float bar, bool synced, float grams = NAN) {
+    update(now, raw, bar, synced, dot::Reading{grams, grams, now, isfinite(grams) ? nullptr : "scale"});
+  }
+  void update(uint32_t now, float raw, float bar, bool synced, const dot::Reading& reading) {
     if (!running()) return;
     elapsed = now - started;
     if (!isfinite(raw) || !isfinite(bar)) return stop("sensor", now);
     if (raw >= 14 || bar >= 14) return stop("pressure", now);
-    if (needsScale && (!isfinite(grams) || grams < -1 || grams < peak - 2.f)) return stop("scale", now);
-    if (needsScale && grams > peak) peak = grams;
-    if (profile && profile->calibration && (raw >= 10 || bar >= 10 || grams >= 450))
+    const float grams = reading.grams;
+    if (profile && profile->calibration && (raw >= 10 || bar >= 10 || reading.stopGrams >= 450))
       return stop("calibration", now);
-    if (needsScale && !profile->calibration && grams >= profile->steps[profile->count - 1].weight - correction - .0001f)
+    if (needsScale && reading.fault) return stop(reading.fault, now);
+    if (profile && profile->calibration && index == 6 && !isfinite(grams)) return stop("scaleData", now);
+    if (needsScale && !profile->calibration && reading.stopGrams >= profile->steps[profile->count - 1].weight - correction - .0001f)
       return stop("weight", now);
+    if (needsScale) {
+      if (const char* fault = checkWeight(now, reading)) return stop(fault, now);
+    }
     if (!synced) return stop("sync", now);
     if (elapsed >= 120000) return stop("time", now);
     if (now - heartbeat >= 10000) return stop("offline", now);
@@ -131,7 +178,10 @@ struct Controller {
       if (++index >= profile->count) return stop("done", now);
       // Do not enter the unrestricted final command if the preceding 48 s
       // produced no credible water mass at the group.
-      if (profile->calibration && index == 6 && grams < 2.f) return stop("dry", now);
+      if (profile->calibration && index == 6) {
+        if (!isfinite(grams) || weightSuspect) return stop("scaleData", now);
+        if (grams < deliveryGrams || peak < deliveryGrams) return stop("dry", now);
+      }
       const Stage* next = profile->steps + index;
       // Stay in the next stage's units, even when changing reference.
       if (!next->pressure) from = output;
