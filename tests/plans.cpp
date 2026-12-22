@@ -15,17 +15,20 @@ static void builtIn() {
   assert(builtin["calibration"]==true && builtin["steps"].size()==7);
   assert(builtin["steps"][6]["bar"]==false && builtin["steps"][6]["value"]==100);
   DynamicJsonDocument cmd(4096);
+  cmd["recipeVersion"]=2; cmd["v"]=4;
   cmd["op"]="save"; cmd["i"]=4; cmd["rev"]=p.rev; cmd["p"]=builtin;
   assert(!p.change(cmd.as<JsonVariantConst>()));
   cmd["i"]=8; cmd["p"]=doc["profiles"][0];
   assert(!p.change(cmd.as<JsonVariantConst>()));
   cmd["op"]="erase";
   assert(!p.change(cmd.as<JsonVariantConst>()));
-  // Even if more than one legacy copy exists, free every such slot.
+  // Built-ins cannot be inserted into the new on-disk schema either.
   auto a=doc["profiles"].as<JsonArray>();
   assert(a.add(builtin) && a.add(builtin));
   Plans migrated{};
-  assert(migrated.read(doc.as<JsonVariantConst>()));
+  assert(!migrated.read(doc.as<JsonVariantConst>()));
+  doc.remove("recipeVersion");
+  assert(migrated.readPrevious(doc.as<JsonVariantConst>()));
   assert(migrated.count==4 && migrated.rev==p.rev+1);
   doc.clear(); migrated.write(doc);
   assert(!doc.containsKey("calibrationProfile") && doc["profiles"].size()==4);
@@ -54,6 +57,7 @@ static void loadMeasurement() {
   assert(!doc.overflowed() && builtin["loadTest"] == true && !builtin.containsKey("calibration"));
   assert(builtin["steps"].size()==1 && builtin["steps"][0]["bar"]==false && builtin["steps"][0]["ms"]==20000);
   d.clear();
+  d["v"]=4; d["recipeVersion"]=2;
   d["op"]="save"; d["i"]=p.count; d["rev"]=p.rev; d["p"]=builtin;
   assert(!p.change(d.as<JsonVariantConst>())); // a measurement cannot be saved into a slot
   d["p"].remove("loadTest");
@@ -87,10 +91,16 @@ int main() {
   d["op"] = "save";
   d["i"] = 4;
   d["p"] = doc["profiles"][0];
+  d["v"] = 4;
+  assert(!r.change(d.as<JsonVariantConst>())); // stale editor
+  d["recipeVersion"] = 2;
   assert(r.change(d.as<JsonVariantConst>()) && r.count == 5);
   assert(!r.change(d.as<JsonVariantConst>()));
   d["rev"] = 2;
   d["op"] = "erase";
+  d["recipeVersion"] = 1;
+  assert(!r.change(d.as<JsonVariantConst>()));
+  d["recipeVersion"] = 2;
   assert(r.change(d.as<JsonVariantConst>()) && r.count == 4);
   d["rev"] = 3;
   d["op"] = "save";

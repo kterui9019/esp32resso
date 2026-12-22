@@ -21,10 +21,9 @@ static void roundTrip(Plans& p) {
   Plans copy{};
   assert(copy.read(doc.as<JsonVariantConst>()));
   assert(copy.hydraulics.dynamicValid() && copy.items[0].steps[0].mode==Basis::Dynamic);
-  // Legacy saved calibration in slot 1 was compacted. Its stale revision
-  // cannot address the profile that moved into its slot.
-  assert(copy.count==p.count-1 && copy.rev==p.rev+1);
-  assert(!strcmp(copy.items[1].name,p.items[2].name));
+  assert(copy.count==p.count && copy.rev==p.rev);
+  for (int i=0; i<copy.count; ++i)
+    assert(copy.items[i].steps[0].mode==Basis::Dynamic);
   assert(copy.byId(8)->calibration);
   doc["profiles"][0]["steps"][0]["mode"]="typo";
   assert(!copy.read(doc.as<JsonVariantConst>()));
@@ -90,8 +89,9 @@ int main(){
     c.update(t,5,5,true,0);
   }
   assert(!strcmp(c.reason,"dry") && c.output==0);
-  p.items[1]=b;  // Emulate an existing v4 archive with an editable slot in use.
+  p.bindRecipes();
   roundTrip(p);
+  p.items[1]=b;
   p.items[1].steps[0].target=12;
   assert(!p.allowed(p.items[1]) && p.allowed(b));
   puts("pressure modes, limits, acquisition and persistence OK");

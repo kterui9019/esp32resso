@@ -132,7 +132,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 #capHelp summary{font-size:13px;color:var(--muted);font-weight:500}
 #steps .wide{grid-column:1/-1}
 #steps input[aria-invalid=true]{border-color:var(--orange)}
-#saveTrial,#openTrial{color:#b5edff;background:#1a3344;border-color:#345168}
+#saveTrial{color:#b5edff;background:#1a3344;border-color:#345168}
 #saveTrial{width:100%}
 #network h3{font-size:15px;margin:20px 0 7px;color:var(--blue)}
 #network .grid button,#network .row button{padding:8px;font-size:14px}
@@ -227,10 +227,10 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <p id="quickMsg" class="gold" role="status"></p>
 <details id="advancedCal"><summary>詳細設定・手動解析</summary>
 <details id="capHelp" hidden><summary>校正範囲と圧力の上限</summary><p id="capReason"></p></details>
-<p>保存すると、新しいレシピの「圧力」に校正を自動適用します。既存の実測圧設定、開始条件、過圧停止には上流の実測値を使います。</p>
+<p>校正は全プロファイルの「圧力」に適用します。開始条件と過圧停止はセンサーの実測値で判定します。</p>
 <div id="trialSaved" hidden>
 <p id="trialState" class="gold"></p>
-<div class="grid"><button id="openTrial">蒸らしを選択</button><button id="clearTrial">暫定値を解除</button></div>
+<button id="clearTrial">暫定値を解除</button>
 </div>
 <p id="trialMsg" role="status" class="gold"></p>
 <label>固定補正（bar）<input type="number" min="0.1" max="10" step="any" id="fixed" placeholder="未設定"></label>
@@ -273,7 +273,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <div id="valveData" class="grid"></div>
 </details>
 <h3>2　負荷時の独立した測定</h3>
-<p>圧力の揺れで通常判定を通らない場合、最後の8秒間の平均圧と流量が安定していれば試算を表示します。同じ画面で空流しを解析済みなら、完了した負荷記録から暫定校正を保存できます。自作レシピの「圧力」と「暫定 2 bar 蒸らし」で共有します。</p>
+<p>圧力の揺れで通常判定を通らない場合、最後の8秒間の平均圧と流量が安定していれば試算を表示します。同じ画面で空流しを解析済みなら、完了した負荷記録から暫定校正を保存できます。</p>
 <p>空流しとは別に、一定の負荷で出力100%が4秒以上安定した記録を上で選び「負荷を解析」。既知の測定値も入力できます。通常の粉を使ったショット、閉塞・バイパスがある条件は不適切です。測定できない場合は空欄のまま固定補正を使えます。</p>
 <div id="loadData" class="grid"></div>
 <p id="modelInfo"></p>
@@ -408,7 +408,7 @@ function plannedRows(p){
   let v=s.ramp?(prev&&s.bar===prev.bar&&s.mode===prev.mode?prev.value:null):s.value
   const puck=puckStage(s)
   if(s.ramp&&puck&&v!=null){
-    const range=pressureRange(s.mode,p===cfg?.trialProfile?cfg.trial?.hydraulics:cfg?.hydraulics)
+    const range=pressureRange(s.mode)
     if(range)v=Math.min(v,s.extended?9:range.limit)
   }
   const point=q=>[time,s.bar&&!puck?q:null,s.bar?null:q,null,null,puck?q:null]
@@ -447,7 +447,7 @@ let masses=[]
 window.onresize=()=>{redraw();if($('hydro').open){showModel();trial.draw()}}
 async function api(path,options={}){
   const response=await fetch(path,{cache:'no-store',...options})
-  if(response.status===422)throw Error('校正値・補正後の上限と、圧力 0.1〜13 bar、出力 0〜100%、重量 1〜500 g、滴下補正 0〜10 g と各入力値を確認してください。')
+  if(response.status===422)throw Error('校正値・補正後の上限と、圧力 0.1〜9 bar、出力 0〜100%、重量 1〜500 g、滴下補正 0〜10 g と各入力値を確認してください。')
   if(!response.ok)throw Error('操作できません。接続・記録状態・空き容量を確認してください。')
   return response
 }
@@ -484,7 +484,7 @@ async function storage(){
 function storageState(f){
  const tag=[f.held,f.saved,f.save,f.err].join('/')
  if(!f.rec&&tag!==lastStorage){lastStorage=tag;storage()}
- $('warn').textContent=[f.err===1?'プロファイルを読めず初期設定を使用中です。':f.err===2?'保存領域を開けません。':'',
+ $('warn').textContent=[f.err===1?'設定を読み込めません。履歴を退避して空き容量を確認し、再起動してください。':f.err===2?'保存領域を開けません。':'',
   f.held?'本体に未保存。'+(saveReasons[f.save]||'保存に失敗しました')+'。':f.save==='empty'?saveReasons.empty:''].filter(Boolean).join(' ')
  $('saved').textContent=f.held?'電源を切るとRAM内の記録が消えます。先にスマホへ保存してください。':
   f.post?'停止後のデータを記録中です。':f.rec?'':f.saved?'ショット #'+f.saved+' を本体に保存しました'+(f.partial?'（測定中断まで）':''):''
@@ -1367,37 +1367,28 @@ function modelIssue(h){
   return ''
 }
 // The shared calibration is read from /plans, never from unsaved input fields.
-const sharedModel=()=>cfg?.trialModes===true?cfg.trial?.hydraulics:null
-const sharedStages=p=>!!p?.steps.some(s=>s.mode==='trial')
-const usesTrial=p=>!!p&&(p===cfg?.trialProfile||sharedStages(p))
+const sharedModel=()=>cfg?.trial?.hydraulics
+const usesTrial=p=>!!p?.steps.some(s=>s.mode==='trial')
 const barLimit=value=>num(Math.floor((value+1e-6)*10)/10,1)
 const capText=h=>barLimit(h.pLoad-h.pMax)
-// New targets may request up to 9 bar even outside the measured envelope.
-// Keep the original range for older recipes and for higher validated targets.
-function pressureRange(mode,h=cfg?.hydraulics||{}){
-  if(mode==='sensor')return {mode,max:13}
-  if(mode==='trial')h=sharedModel()
-  if(mode==='fixed'){
-    if(!h?.fixed)return null
-    return {mode,limit:13-h.fixed,max:Math.max(9,+barLimit(13-h.fixed)),minDrop:h.fixed}
-  }
+function pressureRange(mode){
+  const h=mode==='trial'?sharedModel():cfg?.hydraulics
+  if(mode==='sensor')return {mode,max:9}
+  if(mode==='fixed')return h?.fixed?{mode,limit:13-h.fixed,max:9,minDrop:h.fixed}:null
   if(!h?.pLoad)return null
   const minDrop=h.p1-h.q1*(h.p2-h.p1)/(h.q2-h.q1)
-  return {mode,limit:h.pLoad-h.pMax,max:Math.max(9,+capText(h)),minDrop,model:h}
+  return {mode,limit:h.pLoad-h.pMax,max:9,minDrop,model:h}
 }
 function recipePressure(){
-  return pressureRange('trial')||pressureRange('dynamic')||pressureRange('fixed')||pressureRange('sensor')
+  return pressureRange('trial')||pressureRange('dynamic')||pressureRange('fixed')||
+    (cfg?.needsCalibration?{mode:'dynamic',max:9}:pressureRange('sensor'))
 }
-const standardStage=s=>s.bar&&!puckStage(s)&&s.value===9
 const outside=(value,r)=>r&&value>r.limit+1e-6
-function stepIssue(steps,h=cfg?.hydraulics||{}){
+function stepIssue(steps){
   for(const s of steps||[]){
     if(!puckStage(s))continue
-    const r=pressureRange(s.mode,h)
-    if(!r)return s.mode==='trial'?'暫定校正が未設定です。設定で校正を保存してください':'補正が未校正です。設定で補正値を保存してください'
-    if(!(s.value>=.1&&s.value<=(s.extended?9:Math.max(r.limit+1e-6,r.max))))
-      return '圧力は 0.1 bar 以上、上限 '+(s.extended?9:r.max)+' bar です'
-    if(!s.extended&&outside(s.value,r))return '校正範囲が変わりました。プロファイルで目標圧を確認し、入力し直してください'
+    if(!pressureRange(s.mode))return '圧力が未校正です。設定で校正を保存してください'
+    if(!(s.value>=.1&&s.value<=9))return '圧力は 0.1 bar 以上、上限 9 bar です'
   }
   return ''
 }
@@ -1452,10 +1443,10 @@ function showModel(){
 function loadModel(){
   const h=cfg.hydraulics||{}
   valveSource=null
-  $('trialSaved').hidden=!cfg.trialProfile
+  $('trialSaved').hidden=!cfg.trial
   $('trialMsg').textContent=''
   const shared=sharedModel()
-  $('trialState').textContent=cfg.trial?(shared?'共通の暫定校正 · 校正範囲の目安 '+capText(shared)+' bar':'暫定 2 bar 蒸らし')+'　'+trialLabel(cfg.trial):''
+  $('trialState').textContent=shared?'共通の暫定校正 · 校正範囲の目安 '+capText(shared)+' bar　'+trialLabel(cfg.trial):''
   const {model}=recipePressure()
   $('capHelp').hidden=!model
   $('capReason').textContent=model?'負荷時の上流圧 '+num(model.pLoad)+' bar から空流しの最大損失 '+num(model.pMax)+' bar を引くと、校正範囲の目安は '+capText(model)+' bar です。これを超えても目標を設定できます。上流目標は13 bar、出力は100%までです。':''
@@ -1574,10 +1565,10 @@ async function changeTrial(save,quick=null){
   if(writingTrial||loading||!cfg||$('hydroFields').disabled)return
   const item=quick||(save?trialDraft:cfg.trial)
   if(!item)return
-  const count=cfg.profiles.filter(sharedStages).length
   const message=save?trialLabel(item)+'\n粉を入れず、同じ機材と設定で測定しましたか？ 戻り水は未確認です。本体の暫定校正を'+(cfg.trial?'上書き':'保存')+'します。':
-    '暫定校正と「暫定 2 bar 蒸らし」を解除します。'
-  const effect=count?'\nこの校正を使う自作プロファイル '+count+' 件は'+(save?'新しい校正値を参照します。校正範囲が狭くなると目標の再入力が必要な場合があります。':'残りますが、再校正か編集が必要です。'):''
+    '暫定校正を解除します。'
+  const effect=save?'全プロファイルの圧力に反映します。':
+    (cfg.hydraulics?.pLoad||cfg.hydraulics?.fixed?'全プロファイルに通常補正を使います。':'再校正するまで圧力を使うプロファイルは開始できません。')
   if(!confirm(message+effect+(dirty?'\nプロファイルの未保存の編集は破棄されます。':'')))return false
   const body={v:4,rev:cfg.rev,op:save?'saveTrial':'clearTrial'}
   if(save)Object.assign(body,{trial:item,trialAck:true})
@@ -1586,9 +1577,9 @@ async function changeTrial(save,quick=null){
   try{
     await api('/plans',{method:'POST',body:new URLSearchParams({change:JSON.stringify(body)})})
     await load()
-    if(cfg?.rev!==((body.rev+1)>>>0)||!!cfg?.trialProfile!==save)throw Error('画面を再読み込みして暫定値を確認してください。')
-    $('trialMsg').textContent=save?'暫定保存しました。新しい工程の「圧力」に自動で適用します。':'暫定値を解除しました。'
-    $('quickMsg').textContent=quick?'校正を保存しました。新しい工程の圧力に自動で適用します。':''
+    if(cfg?.rev!==((body.rev+1)>>>0)||!!cfg?.trial!==save)throw Error('画面を再読み込みして暫定値を確認してください。')
+    $('trialMsg').textContent=save?'暫定保存しました。全プロファイルに適用しました。':'暫定値を解除しました。'
+    $('quickMsg').textContent=quick?'校正を保存しました。全プロファイルに適用しました。':''
     return true
   }catch(e){
     if(quick)throw e
@@ -1597,17 +1588,11 @@ async function changeTrial(save,quick=null){
   finally{
     writingTrial=false
     render()
-    if(!quick)$(save&&cfg?.trialProfile?'trialSaved':'trialMsg').scrollIntoView({block:'center'})
+    if(!quick)$(save&&cfg?.trial?'trialSaved':'trialMsg').scrollIntoView({block:'center'})
   }
 }
 $('saveTrial').onclick=()=>changeTrial(true)
 $('clearTrial').onclick=()=>changeTrial(false)
-$('openTrial').onclick=()=>{
-  if(!cfg?.trialProfile)return
-  $('mode').value=trialId
-  $('mode').onchange()
-  go('brew')
-}
 async function saveModel(op){
   try{
     if(dirty&&!confirm('プロファイル編集中の変更は破棄されます。続けますか？'))return
@@ -1622,9 +1607,9 @@ async function saveModel(op){
 $('saveHydro').onclick=()=>saveModel('save')
 $('clearHydro').onclick=()=>saveModel('clear')
 
-const calibrationId=8,trialId=9,loadId=10 // reserved outside the eight editable slots
+const calibrationId=8,loadId=10 // reserved outside the eight editable slots
 const measuring=p=>!!(p?.calibration||p?.loadTest)
-const profileAt=i=>i===loadId?cfg?.loadProfile:i===trialId?cfg?.trialProfile:i===calibrationId?cfg?.calibrationProfile:cfg?.profiles[i]
+const profileAt=i=>i===loadId?cfg?.loadProfile:i===calibrationId?cfg?.calibrationProfile:cfg?.profiles[i]
 const current=()=>profileAt(+$('mode').value)
 // Keep raw imports on the phone. Only the fit and source labels go to /plans.
 function calibrationSource(key,label,optional=false){
@@ -1757,20 +1742,16 @@ function dashboard(f,run,own,manual,p,w){
     p.steps.forEach((s,i)=>{
       const el=document.createElement('div'),b=document.createElement('b')
       b.textContent=s.name
-      const cond=s.until?'実測 ≥ '+s.until+' bar':s.weight?s.weight+' g':''
       const set=document.createElement('span'),limit=document.createElement('span')
-      const calibrated=!p.calibration&&recipePressure().mode!=='sensor'
-      const target=standardStage(s)&&calibrated?'通常抽出':!s.bar?s.value+'%':
-        (puckStage(s)?'推定 ':calibrated?'旧・実測 ':'')+s.value+' bar'
+      const target=s.value+(s.bar?' bar':'%')
       set.textContent=(s.ramp?'→':'')+target
-      limit.textContent=(cond?'最大':'')+s.ms/1000+'秒'
+      limit.textContent=(s.weight?'最大':'')+s.ms/1000+'秒'
       el.append(b,set,limit)
-      if(s.until){const until=document.createElement('span');until.textContent=cond;el.append(until)}
-      el.title=[s.name,set.textContent,limit.textContent,cond].filter(Boolean).join(' · ')
+      el.title=[s.name,set.textContent,limit.textContent,s.weight?s.weight+' g':''].filter(Boolean).join(' · ')
       if(run&&i===f.phaseId)el.className='now'
       $('desc').append(el);time+=s.ms
     })
-    $('summary').textContent=(p.steps.some(s=>s.until||s.weight)?'最長 ':'合計 ')+time/1000+'秒'+(w?' · 停止判定 '+Number((w-cfg.drip).toFixed(1))+' g':'')
+    $('summary').textContent=(p.steps.some(s=>s.weight)?'最長 ':'合計 ')+time/1000+'秒'+(w?' · 停止判定 '+Number((w-cfg.drip).toFixed(1))+' g':'')
     $('trialConsent').textContent=usesTrial(p)&&cfg.trial?'暫定校正を使用 · 給水、受け容器'+(w?'、DOT':'')+'を確認しました。':''
     $('calConsent').textContent=(p.loadTest?'負荷測定 · 100%で20秒。粉なしの加圧バスケットを装着し、':'空流し · 56秒、最後は100%。ホルダーを外し、')+'給水・受け容器・DOTを確認しました。'
     const active=$('desc').querySelector('.now')
@@ -1794,7 +1775,7 @@ function render(){
   networkButtons()
   const p=current(),w=p?.steps.at(-1).weight||0
   const isTrial=usesTrial(p)
-  const issue=stepIssue(p?.steps,p&&p===cfg?.trialProfile?cfg.trial?.hydraulics:cfg?.hydraulics)
+  const issue=stepIssue(p?.steps)
   dashboard(f,run,own,manual,p,w)
   const blocked=f.startState==='pressure'
   const pressureReason='圧力待ち　'+(f.instant>=1&&f.p>=1?'瞬時値・平均値':f.instant>=1?'瞬時値':'平均値')+'が1.00 bar以上'
@@ -1831,7 +1812,7 @@ $('start').onclick=()=>{
   if(measuring(current())&&!$('calAck').checked)return
   const index=+$('mode').value,isTrial=usesTrial(current()),trialAck=isTrial&&$('trialAck').checked
   if(isTrial&&!trialAck)return
-  preview=false;send('start',{v:4,calAck:$('calAck').checked,trialAck,index,power:+$('speed').value,rev:cfg.rev})
+  preview=false;send('start',{v:4,recipeVersion:2,calAck:$('calAck').checked,trialAck,index,power:+$('speed').value,rev:cfg.rev})
   requested=Date.now();$('status').textContent='';render()
 }
 $('stop').onclick=()=>{
@@ -1855,42 +1836,26 @@ function addStage(s){
     '<label>終了条件<select><option value="time">時間</option><option value="weight">重量 g</option></select></label><label>到達値<input type="number" step=".1"></label></div>'
   const [name,bar,v,ramp,sec,kind,goal]=el.querySelectorAll('input,select')
   const info=el.querySelector('.modeInfo')
-  const source=s.mode||'sensor'
-  let control=!s.bar?'output':source===mode?'pressure':standardStage(s)?'standard':'legacy'
   bar.add(new Option(calibrated?'圧力 bar':'実測圧 bar','pressure'))
   bar.add(new Option('出力 %','output'))
-  if(calibrated)bar.add(new Option('通常抽出','standard'))
-  if(control==='legacy')bar.add(new Option('旧設定','legacy'))
-  bar.value=control
+  let control=bar.value=s.bar?'pressure':'output'
   name.value=s.name;ramp.selectedIndex=s.ramp?1:0;sec.value=s.ms/1000
-  // Never carry a sensor target or a power percentage into a calibrated field.
-  const drafts={pressure:'',output:0,legacy:s.value,standard:''}
-  if(control!=='standard')drafts[control]=s.value
-  v.value=drafts[control]
-  // A mere reload or rename must not turn a stale target into an extended one.
-  let entered=false
+  const drafts={pressure:'',output:0}
+  v.value=drafts[control]=s.value
   function targetFields(){
-    const value=control==='standard'?9:+v.value
-    const current=control==='pressure'
-    const target={mode:current?mode:control==='legacy'?source:'sensor',value}
-    if(control==='legacy'||current&&!entered){
-      if(s.extended)target.extended=true
-    }else if(current&&calibrated&&outside(value,range)&&value<=9)target.extended=true
-    return target
+    const value=+v.value
+    if(control==='output')return {mode:'sensor',value}
+    return outside(value,range)?{mode,value,extended:true}:{mode,value}
   }
   function explain(){
-    const standard=control==='standard',legacy=control==='legacy',power=control==='output'
-    v.parentElement.hidden=standard
-    bar.parentElement.classList.toggle('wide',standard)
-    v.disabled=standard||legacy
-    v.min=power?'0':'0.1';v.max=power?'100':legacy?'13':max
+    const power=control==='output'
+    v.min=power?'0':'0.1';v.max=power?'100':max
     const fields=targetFields()
-    const why=standard||!v.value?'':stepIssue([fields])||
+    const why=!v.value?'':stepIssue([fields])||
       ((+v.value<+v.min||+v.value>+v.max)?'設定範囲は '+v.min+'〜'+v.max+(power?' %':' bar')+' です':'')
     const note=rangeNote(fields)
     info.className='modeInfo '+(why||note?'gold':'violet')
-    info.textContent=why||note||(standard?'従来の本抽出と同じ動作です。圧力の入力は不要です。':
-      legacy?(puckStage(s)?'以前の校正':'以前の実測圧')+'を維持します。変更するには制御を選び直してください。':'')
+    info.textContent=why||note
     v.setAttribute('aria-invalid',String(!!why))
     return why
   }
@@ -1899,13 +1864,10 @@ function addStage(s){
     control=bar.value;v.value=drafts[control]
     explain()
   }
-  v.oninput=()=>{if(control==='pressure')entered=true;explain()}
+  v.oninput=explain
   explain()
-  // Old "until" is always an upstream threshold. Never create one as a
-  // supposed puck-pressure condition or convert it to grams by accident.
-  if(s.until||!calibrated)kind.add(new Option('実測圧 ≧ bar','until'))
-  kind.value=s.weight?'weight':s.until?'until':'time'
-  const goals={time:'',weight:s.weight||'',until:s.until||''}
+  kind.value=s.weight?'weight':'time'
+  const goals={time:'',weight:s.weight||''}
   let condition=kind.value
   goal.value=goals[condition];goal.disabled=condition==='time'
   kind.onchange=()=>{
@@ -1914,11 +1876,10 @@ function addStage(s){
   }
   el.querySelector('button').onclick=()=>el.remove()
   el.read=()=>{
-    const standard=control==='standard'
-    if(!name.value.trim()||(!standard&&!v.value)||!sec.value||+sec.value<.5||condition!=='time'&&!(+goal.value>0))throw Error('フェーズ名、設定値、秒数、到達値を確認してください。')
+    if(!name.value.trim()||!v.value||!sec.value||+sec.value<.5||condition!=='time'&&!(+goal.value>0))throw Error('フェーズ名、設定値、秒数、到達値を確認してください。')
     const why=explain()
     if(why)throw Error(why)
-    return {name:name.value.trim(),bar:control!=='output',...targetFields(),ramp:!!ramp.selectedIndex,ms:Math.round(+sec.value*1000),until:condition==='until'?+goal.value:0,weight:condition==='weight'?+goal.value:0}
+    return {name:name.value.trim(),bar:control!=='output',...targetFields(),ramp:!!ramp.selectedIndex,ms:Math.round(+sec.value*1000),weight:condition==='weight'?+goal.value:0}
   }
   $('steps').append(el)
 }
@@ -1930,10 +1891,7 @@ function edit(){
   const p=cfg?.profiles[+$('editPick').value]
   $('pname').value=p?.name||'';$('steps').replaceChildren()
   if(p)p.steps.forEach(addStage);else addStage()
-  const cal=!!p?.calibration
-  for(const el of $('steps').querySelectorAll('input,select,button'))if(cal)el.disabled=true
-  $('pname').disabled=$('add').disabled=$('save').disabled=cal
-  $('copy').disabled=cal||!p||cfg.profiles.length>=8;$('erase').disabled=!p
+  $('copy').disabled=!p||cfg.profiles.length>=8;$('erase').disabled=!p
 }
 $('add').onclick=()=>addStage();$('editPick').onchange=edit
 let loading=false
@@ -1946,7 +1904,6 @@ async function load(index){
     cfg=data;$('trialAck').checked=$('calAck').checked=false;loadModel()
     $('mode').replaceChildren(new Option('手動','-1'));$('editPick').replaceChildren()
     cfg.profiles.forEach((p,i)=>{for(const id of ['mode','editPick'])$(id).add(new Option(p.name,i))})
-    if(cfg.trialProfile)$('mode').add(new Option(cfg.trialProfile.name,trialId))
     const tools=document.createElement('optgroup')
     tools.label='校正用'
     if(cfg.calibrationProfile)tools.append(new Option(cfg.calibrationProfile.name,calibrationId))
@@ -1962,12 +1919,11 @@ async function load(index){
 }
 async function change(op){
   try{
-    let i=+$('editPick').value,body={v:4,op,rev:cfg.rev,i}
+    let i=+$('editPick').value,body={v:4,recipeVersion:2,op,rev:cfg.rev,i}
     if(op==='save'){
       const steps=Array.from($('steps').children,e=>e.read())
       if(!steps.length||!$('pname').value.trim()||steps.reduce((v,s)=>v+s.ms,0)>120000||steps.some((s,j)=>s.weight&&j!==steps.length-1))throw Error('名前・フェーズ・合計秒数を確認してください。重量条件は最後のフェーズだけで使えます。')
       if(stepIssue(steps))throw Error(stepIssue(steps))
-      body.trialModes=true
       body.p={name:$('pname').value.trim(),steps}
     }
     if(op==='erase'&&!confirm('このプロファイルを削除しますか？'))return
@@ -2042,9 +1998,7 @@ function connect(){
     const prior=trace.length>1?trace[Math.max(0,trace.length-21)]:null
     const span=prior?f.elapsed-prior[0]:0
     $('cupFlow').textContent=num(prior&&span>=800&&span<=1300&&prior[3]!=null&&f.g!=null?(f.g-prior[3])*1000/span:null)
-    const active=profileAt(f.profileId)?.steps[f.phaseId]
-    const normal=active&&standardStage(active)&&recipePressure().mode!=='sensor'
-    $('stage').textContent=(f.stage||(f.post?'停止後の記録':f.startState==='pressure'?'圧力待ち':'待機中'))+(f.puckTarget!=null?' · パック目標 '+num(f.puckTarget,1)+' bar':normal&&f.owner?' · 通常抽出':f.target!=null?' · 実測目標 '+f.target.toFixed(1)+' bar':'')
+    $('stage').textContent=(f.stage||(f.post?'停止後の記録':f.startState==='pressure'?'圧力待ち':'待機中'))+(f.puckTarget!=null?' · パック目標 '+num(f.puckTarget,1)+' bar':f.target!=null?' · 実測目標 '+f.target.toFixed(1)+' bar':'')
     storageState(f)
     if(id!==lastId){lastId=id;list()}
     render()

@@ -15,7 +15,7 @@ AsyncWebServer server(80);
 AsyncWebSocket live("/ws");
 Adafruit_ADS1115 adc;
 #include "dimmer.h"
-#include "plans.h"
+#include "plan_store.h"
 #include "scale.h"
 float grams = NAN;
 using Request = AsyncWebServerRequest;
@@ -121,42 +121,13 @@ void loadStorage() {
 }
 
 void loadPlans() {
-  plans.defaults();
-  if (!mounted) return;
-  if (!SPIFFS.exists("/plans4.json") && SPIFFS.exists("/plans4.bak"))
-    SPIFFS.rename("/plans4.bak", "/plans4.json");
-  // Keep v3 plans untouched: older firmware cannot interpret compensated targets.
-  const char* path = SPIFFS.exists("/plans4.json") ? "/plans4.json" :
-                     SPIFFS.exists("/plans.json") ? "/plans.json" : "/plans.bak";
-  if (!SPIFFS.exists(path)) return;
-  DynamicJsonDocument doc(Plans::JsonCapacity);
-  File f = SPIFFS.open(path, "r");
-  if (!f || deserializeJson(doc, f) || !plans.read(doc.as<JsonVariantConst>())) {
-    plans.kp = 8;
-    plans.ki = 3;
-    plans.drip = 1.5f;
+  planError = !mounted || !planStore::load(SPIFFS, plans);
+  if (planError) {
+    // Never expose uncorrected targets if the calibration could not be read.
     plans.defaults();
-    planError = true;
+    plans.needsCalibration = true;
+    plans.bindRecipes();
   }
-}
-bool savePlans(const Plans& next) {
-  DynamicJsonDocument doc(Plans::JsonCapacity);
-  next.write(doc);
-  if (doc.overflowed()) return false;
-  File f = SPIFFS.open("/plans4.tmp", "w");
-  if (!f || serializeJson(doc, f) != measureJson(doc)) return false;
-  f.close();
-  f = SPIFFS.open("/plans4.tmp", "r");
-  if (!f || f.size() != measureJson(doc)) return false;
-  f.close();
-  SPIFFS.remove("/plans4.bak");
-  if (SPIFFS.exists("/plans4.json") && !SPIFFS.rename("/plans4.json", "/plans4.bak")) return false;
-  if (!SPIFFS.rename("/plans4.tmp", "/plans4.json")) {
-    SPIFFS.rename("/plans4.bak", "/plans4.json");
-    return false;
-  }
-  SPIFFS.remove("/plans4.bak");
-  return true;
 }
 
 // All calls under mutex. No writes during pump control. Old /current.tmp
@@ -413,7 +384,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.correction = plans.drip;
     pump.kp = plans.kp;
     pump.ki = plans.ki;
-    pump.hydraulics = plans.modelFor(selected);
+    pump.hydraulics = plans.hydraulics;
     pump.begin(id, now, selected, power, pressure, plans.trialFor(selected));
     if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
@@ -477,13 +448,13 @@ void routes() {
     if (!mounted || updating() || pump.running() || shot.active) return r->send(409);
     static Plans next;
     next = plans;
-    // An old editor would silently strip mode and calibration on a save.
+    // Leave a failed import untouched for retry on the next boot.
+    if (planError) return r->send(503);
     if ((doc["op"] == "save" || doc["op"] == "hydraulics") && doc["v"] != 4)
       return r->send(409);
     if (!next.change(doc.as<JsonVariantConst>())) return r->send(422);
-    if (!savePlans(next)) return r->send(500);
+    if (!planStore::save(SPIFFS, next)) return r->send(500);
     plans = next;
-    planError = false;
     token = esp_random();
     r->send(204);
   });

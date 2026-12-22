@@ -31,12 +31,13 @@ static Plans settings() {
 static void profiles() {
   Plans p = settings();
   DynamicJsonDocument d(4096);
-  assert(!deserializeJson(d, R"({"rev":3,"op":"save","i":4,"p":{"name":"mix","steps":[
-    {"name":"fixed","mode":"fixed","bar":true,"ramp":false,"ms":500,"value":8,"until":0},
-    {"name":"dynamic","mode":"dynamic","bar":true,"ramp":true,"ms":500,"value":4,"until":0}
+  assert(!deserializeJson(d, R"({"rev":3,"v":4,"recipeVersion":2,"op":"save","i":4,"p":{"name":"brew","steps":[
+    {"name":"pre","mode":"dynamic","bar":true,"ramp":false,"ms":500,"value":3,"until":0},
+    {"name":"brew","mode":"dynamic","bar":true,"ramp":true,"ms":500,"value":9}
   ]}})"));
   assert(p.change(d.as<JsonVariantConst>()));
   assert(p.items[4].corrected() && p.allowed(p.items[4]));
+  assert(!p.items[4].steps[0].extended && p.items[4].steps[1].extended);
   d["rev"] = 4;
   JsonArray steps = d["p"]["steps"];
   auto rejected = [&]() {
@@ -44,42 +45,56 @@ static void profiles() {
     assert(!next.change(d.as<JsonVariantConst>()));
     assert(p.rev == 4 && p.allowed(p.items[4]));
   };
-  steps[0]["value"] = 8.01;
+  steps[0]["value"] = 9.01;
   rejected();
-  steps[0]["value"] = 8;
-  steps[1]["value"] = 4.01;
+  steps[0]["value"] = 3;
+  steps[1]["until"] = 4;
   rejected();
-  steps[1]["value"] = 4;
+  steps[1]["until"] = 0;
   steps[1]["bar"] = false;
   rejected();
   steps[1]["bar"] = true;
+  for (auto basis : {"fixed", "sensor", "trial"}) {
+    steps[1]["mode"] = basis;
+    rejected();
+  }
   steps[1]["mode"] = nullptr;
+  rejected();
+  steps[1].remove("mode");
   rejected();
   steps[1]["mode"] = "dynamic";
   d["p"]["calibration"] = true;
   rejected();
 
-  // Clearing the model must not allow existing profiles to run uncorrected.
+  // Clearing all models locks out pressure recipes, including after reboot.
   assert(!deserializeJson(d, R"({"rev":4,"op":"hydraulics","hydraulics":{}})"));
   assert(p.change(d.as<JsonVariantConst>()));
-  assert(!p.allowed(p.items[4]));
-  assert(p.allowed(p.items[0]));
+  assert(!p.allowed(p.items[4]) && !p.allowed(p.items[0]));
+  assert(p.allowed(*p.byId(8)) && p.allowed(*p.byId(10)));
   Controller c;
   c.hydraulics = p.hydraulics;
   c.begin(1, 0, &p.items[4], 0, 0);
   assert(!c.running() && !c.output && !strcmp(c.reason, "model"));
+  DynamicJsonDocument doc(Plans::JsonCapacity);
+  p.write(doc);
+  Plans next{};
+  assert(next.read(doc.as<JsonVariantConst>()) && next.needsCalibration);
+  assert(next.count == 5 && !next.allowed(next.items[4]));
+  // Output-only steps do not need a pressure model.
+  assert(!deserializeJson(d, R"({"rev":5,"v":4,"recipeVersion":2,"op":"save","i":5,"p":{"name":"power","steps":[
+    {"name":"power","bar":false,"ramp":false,"ms":500,"value":50}]}})"));
+  assert(next.change(d.as<JsonVariantConst>()) && next.allowed(next.items[5]));
+  assert(!deserializeJson(d, R"({"rev":6,"op":"hydraulics","hydraulics":{"fixed":5}})"));
+  assert(next.change(d.as<JsonVariantConst>()) && next.allowed(next.items[4]));
+  assert(next.items[4].steps[0].mode == Basis::Fixed && next.items[4].steps[1].extended);
+  assert(!next.items[5].corrected() && next.allowed(next.items[5]));
 
-  // v3 profiles have neither a model nor a per-stage mode. Reusing a
-  // previously calibrated Plans must not retain either of them.
-  assert(!deserializeJson(d, R"({"rev":7,"kp":8,"ki":3,"profiles":[{"name":"v3","steps":[
-    {"name":"brew","bar":true,"ramp":false,"ms":500,"value":9,"until":0}
-  ]}]})"));
-  p = settings();
-  p.items[0].calibration = true;
-  p.items[0].steps[0].mode = Basis::Dynamic;
-  assert(p.read(d.as<JsonVariantConst>()));
-  assert(!p.items[0].calibration && !p.items[0].corrected() && !p.hydraulics.fixedValid() &&
-         !p.hydraulics.dynamicValid() && p.allowed(p.items[0]));
+  // Uncalibrated upgrades reset the list, never reusing a previous model.
+  assert(!deserializeJson(d, R"({"rev":7,"kp":8,"ki":3,"profiles":[{"name":"v3","steps":[]}]})"));
+  assert(!next.read(d.as<JsonVariantConst>()));
+  assert(next.readPrevious(d.as<JsonVariantConst>()) && next.count==4 && next.rev==8);
+  assert(!next.needsCalibration && !next.items[0].corrected() && !next.hydraulics.fixedValid() &&
+         !next.hydraulics.dynamicValid() && next.allowed(next.items[0]));
 }
 
 static void ramps() {
@@ -119,5 +134,5 @@ static void ramps() {
 int main() {
   profiles();
   ramps();
-  puts("Mixed modes, transitions, calibration changes and legacy loading OK");
+  puts("Global recipe basis, transitions, calibration lockout and reset OK");
 }

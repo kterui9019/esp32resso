@@ -11,30 +11,47 @@
   const hydraulics={fixed:0,p1:0,q1:0,p2:0,q2:0,pMax:0,qMax:0,u1:0,u2:0,pLoad:0,qLoad:0}
   const calibrationProfile={name:'バルブ校正',calibration:true,
     steps:Array.from({length:7},(_,i)=>({...phase(i===6?'最大出力':'測定 '+(i+1),i===6?100:4+i*.5,8),bar:i<6}))}
-  const trialProfile={name:'暫定 2 bar 蒸らし',steps:[
-    {...phase('蒸らし',2,8),mode:'dynamic'},{...phase('休止',0,5),bar:false},phase('抽出',9,30,false,35)
-  ]}
   const loadProfile={name:'負荷測定',loadTest:true,steps:[{...phase('負荷測定',100,20),bar:false}]}
-  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,trialModes:true}
-  const profileAt=i=>i===10?loadProfile:i===9?plans.trialProfile:i===8?calibrationProfile:profiles[i]
+  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,recipeVersion:2,needsCalibration:false}
+  const profileAt=i=>i===10?loadProfile:i===8?calibrationProfile:profiles[i]
   const usesTrial=plan=>plan?.steps.some(s=>s.mode==='trial')
   const corrected=s=>['fixed','dynamic','trial'].includes(s.mode)
-  const modelFor=(mode,id)=>mode==='trial'||id===9?plans.trial?.hydraulics:plans.hydraulics
+  const modelFor=mode=>mode==='trial'?plans.trial?.hydraulics:plans.hydraulics
+  function globalMode(){
+    if(plans.trial)return 'trial'
+    if(previewHydraulics(plans.hydraulics))return 'dynamic'
+    if(plans.hydraulics.fixed)return 'fixed'
+    return plans.needsCalibration?'dynamic':'sensor'
+  }
+  // Only editable recipes follow the shared model. Calibration runs always use the sensor.
+  function bindRecipes(){
+    const mode=globalMode(),h=modelFor(mode)
+    if(mode!=='sensor')plans.needsCalibration=true
+    const limit=mode==='fixed'?13-h.fixed:h.pLoad?h.pLoad-h.pMax:Infinity
+    for(const plan of profiles)for(const step of plan.steps){
+      if(!step.bar)continue
+      if(mode==='sensor')delete step.mode
+      else step.mode=mode
+      if(step.value>limit+1e-6)step.extended=true
+      else delete step.extended
+    }
+  }
   function validTrial({source,maxSource,loadSource,hydraulics:h}={}){
     return [source,maxSource,loadSource].every(id=>id==='json'||(Number.isInteger(id)&&id>0&&id<=0xffffffff))&&
       (loadSource==='json'||(source!==loadSource&&maxSource!==loadSource))&&previewHydraulics(h)&&
       !('fixed' in h)&&h.pMax+2<=h.pLoad
   }
-  function validProfile(plan,id){
+  function validProfile(plan){
+    const mode=globalMode(),h=modelFor(mode)
     return Array.isArray(plan?.steps)&&plan.steps.length>0&&plan.steps.length<=8&&plan.steps.every(s=>{
       if(!s||typeof s.bar!=='boolean'||!Number.isFinite(s.value)||
-         s.value<(s.bar?0.1:0)||s.value>(s.bar?13:100))return false
+         s.value<(s.bar?0.1:0)||s.value>(s.bar?9:100)||(s.until!==undefined&&s.until!==0))return false
       if(s.extended!==undefined&&typeof s.extended!=='boolean')return false
-      if(s.mode===undefined||s.mode==='sensor')return !s.extended
-      if(!s.bar||!corrected(s))return false
-      const h=modelFor(s.mode,id)
-      if(s.mode==='fixed')return h.fixed>=.1&&h.fixed<=10&&(s.extended?s.value<=9:s.value+h.fixed<=13)
-      return previewHydraulics(h)&&(s.extended?s.value<=9:s.value+h.pMax<=h.pLoad)
+      const basis=s.mode===undefined?'sensor':s.mode
+      if(basis!==(s.bar?mode:'sensor'))return false
+      if(basis==='sensor')return !s.extended
+      if(basis==='fixed')return h.fixed>=.1&&h.fixed<=10
+      return !!previewHydraulics(h)
     })
   }
   // Synthetic plateaus [bar, command %, g/s]. No parameters are pre-applied.
@@ -67,26 +84,30 @@
       if(opt.method==='POST'){
         const x=JSON.parse(opt.body.get('change'))
         if(x.rev!==plans.rev||start!==null||stopAt!==null)return reply(undefined,409)
-        if((x.op==='save'||x.op==='erase')&&(!Number.isInteger(x.i)||x.i<0||x.i>profiles.length||x.i>=8||x.p?.calibration||x.p?.loadTest))return reply(undefined,422)
-        if(x.op==='save'){
-          if(x.v!==4||!validProfile(x.p,x.i)||
-             ((usesTrial(x.p)||usesTrial(profiles[x.i]))&&x.trialModes!==true))
-            return reply(undefined,422)
-          profiles[x.i]=x.p
+        if(x.op==='save'||x.op==='erase'){
+          if(x.recipeVersion!==plans.recipeVersion||x.v!==4||!Number.isInteger(x.i)||x.i<0||
+             x.i>profiles.length||x.i>=8||x.p?.calibration||x.p?.loadTest)return reply(undefined,422)
+          if(x.op==='save'){
+            if(!validProfile(x.p))return reply(undefined,422)
+            profiles[x.i]=x.p
+          }else{
+            if(x.i===profiles.length)return reply(undefined,422)
+            profiles.splice(x.i,1)
+          }
         }
-        else if(x.op==='erase')profiles.splice(x.i,1)
         else if(x.op==='gains')for(const k of ['kp','ki','drip'])plans[k]=x[k]
-        else if(x.op==='hydraulics')plans.hydraulics={...hydraulics,...x.hydraulics}
+        else if(x.op==='hydraulics'){
+          const h={...hydraulics,...x.hydraulics}
+          if(x.v!==4||!x.hydraulics||modelIssue(h))return reply(undefined,422)
+          plans.hydraulics=h
+        }
         else if(x.op==='saveTrial'){
           if(x.v!==4||x.trialAck!==true||!x.trial||!validTrial(x.trial))return reply(undefined,422)
           plans.trial=x.trial
-          plans.trialProfile=trialProfile
         }
-        else if(x.op==='clearTrial'&&x.v===4){
-          delete plans.trial
-          delete plans.trialProfile
-        }
+        else if(x.op==='clearTrial'&&x.v===4)delete plans.trial
         else return reply(undefined,422)
+        bindRecipes()
         plans.rev++
         return reply(undefined,204)
       }
@@ -105,7 +126,7 @@
   function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=now();code=reason}
   // The simulated flow is a visual stand-in, not a prediction for a physical machine.
   function estimate({mode,extended},value,ms){
-    const h=modelFor(mode,profileId),dynamic=mode==='dynamic'||mode==='trial'
+    const h=modelFor(mode),dynamic=mode==='dynamic'||mode==='trial'
     if(!h||!Number.isFinite(value)||(!extended&&dynamic&&value+h.pMax>h.pLoad))return null
     const flow=dynamic?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
     const drop=dynamic?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
@@ -124,8 +145,8 @@
           elapsed=t-start
           if(plan){
             let ms=elapsed-phaseStart,s=plan.steps[phaseId]
-            if(ms>=s.ms||(s.until&&p>=s.until)){
-              if(s.weight||(s.until&&p<s.until))halt('threshold')
+            if(ms>=s.ms){
+              if(s.weight)halt('threshold')
               else if(phaseId===plan.steps.length-1)halt('done')
               else{
                 phaseStart=elapsed
@@ -134,7 +155,7 @@
                 if(!s.bar)from=previousPower
                 else if(!corrected(s))from=Math.max(0,p)
                 else{
-                  const h=modelFor(s.mode,profileId)
+                  const h=modelFor(s.mode)
                   const cap=s.extended?9:s.mode==='fixed'?13-h.fixed:h.pLoad-h.pMax
                   const same=plan.steps[phaseId-1].mode===s.mode&&previousGoal!=null
                   from=Math.min(cap,same?previousGoal:Math.max(0,p-estimate(s,0,0).drop))
@@ -194,10 +215,9 @@
       if(d.cmd==='start'){
         if(!Number.isInteger(d.index)||d.rev!==plans.rev||start!==null||stopAt!==null)return
         const plan=profileAt(d.index)
-        if(d.index!==-1&&!validProfile(plan,d.index))return
         const measuring=plan?.calibration||plan?.loadTest
-        if((measuring||plan?.steps.some(corrected))&&d.v!==4)return
-        if((d.index===9||usesTrial(plan))&&d.trialAck!==true)return
+        if(d.index!==-1&&(d.v!==4||(!measuring&&(d.recipeVersion!==plans.recipeVersion||!validProfile(plan)))))return
+        if(usesTrial(plan)&&d.trialAck!==true)return
         if(measuring&&d.calAck!==true)return
         if((measuring||plan?.steps.at(-1).weight)&&Math.abs(g)>.3)return
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]

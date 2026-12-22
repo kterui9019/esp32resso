@@ -8,7 +8,7 @@ struct Plans {
   // IDs 0..7 belong to user profiles. The calibration ID never changes as
   // users add or remove profiles and never takes up an editable slot.
   static constexpr int CalibrationId = 8;
-  static constexpr int TrialId = 9;
+  static constexpr int RecipeVersion = 2;
   static constexpr int LoadId = 10;
   static_assert(MaxProfiles <= CalibrationId, "reserved calibration profile ID");
   static const Profile& calibrationProfile() {
@@ -23,14 +23,6 @@ struct Plans {
        {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor, false}}, true};
     return cal;
   }
-  static const Profile& trialProfile() {
-    static const Profile pre = {
-      "暫定 2 bar 蒸らし", 3,
-      {{"蒸らし", true,  false, 2,  8000,  0, 0, Basis::Dynamic, false},
-       {"休止",   false, false, 0,  5000,  0, 0, Basis::Sensor, false},
-       {"抽出",   true,  false, 9, 30000, 35, 0, Basis::Sensor, false}}, false};
-    return pre;
-  }
   static const Profile& loadProfile() { return Profile::loadProfile(); }
   struct Trial {
     // An imported JSON file has no controller shot ID. Zero is the in-memory
@@ -39,42 +31,63 @@ struct Plans {
     Hydraulics hydraulics;
     bool valid() const {
       return (!loadSource || (source != loadSource && maxSource != loadSource)) &&
-             trialProfile().allowed(hydraulics);
+             hydraulics.dynamicValid() && hydraulics.withinLoad(hydraulics.pMax + 2.f);
     }
   } trial;
   const Profile* byId(int id) const {
     if (id == CalibrationId) return &calibrationProfile();
     if (id == LoadId) return &loadProfile();
-    if (id == TrialId && trial.valid()) return &trialProfile();
     return id >= 0 && id < count ? &items[id] : nullptr;
   }
   int indexOf(const Profile* p) const {
     if (p == &calibrationProfile()) return CalibrationId;
     if (p == &loadProfile()) return LoadId;
-    if (p == &trialProfile() && trial.valid()) return TrialId;
     for (int i = 0; i < count; ++i)
       if (p == &items[i]) return i;
     return -1;
   }
   Hydraulics hydraulics;
-  // Preserve the legacy preset's 'dynamic' step. User recipes must opt in
-  // per stage with 'trial'; 'dynamic' still uses normal calibration.
-  const Hydraulics& modelFor(const Profile* p) const {
-    return p == &trialProfile() ? trial.hydraulics : hydraulics;
+  // Once a calibration has been used, clearing it must not silently turn
+  // puck targets into upstream sensor targets. Missing Dynamic is a lockout.
+  bool needsCalibration = false;
+  Basis pressureMode() const {
+    if (trial.valid()) return Basis::Trial;
+    if (hydraulics.dynamicValid()) return Basis::Dynamic;
+    if (hydraulics.fixedValid()) return Basis::Fixed;
+    return needsCalibration ? Basis::Dynamic : Basis::Sensor;
+  }
+  // Store only the requested pressure. Resolve its basis and operating
+  // range for every editable recipe together, never for measurements.
+  void bindProfile(Profile& p, Basis mode) const {
+    const auto& model = mode == Basis::Trial ? trial.hydraulics : hydraulics;
+    const bool dynamic = flowCorrected(mode) && model.dynamicValid();
+    for (int j = 0; j < p.count; ++j) {
+      auto& s = p.steps[j];
+      s.mode = s.pressure ? mode : Basis::Sensor;
+      s.extended = s.pressure && (dynamic ? !model.withinLoad(s.target + model.pMax)
+                                         : mode == Basis::Fixed && s.target + model.fixed > 13);
+    }
+  }
+  void bindRecipes() {
+    const Basis mode = pressureMode();
+    needsCalibration = mode != Basis::Sensor;
+    for (int i = 0; i < count; ++i) bindProfile(items[i], mode);
   }
   const Hydraulics* trialFor(const Profile* p) const {
     return p && p->usesTrial() && trial.valid() ? &trial.hydraulics : nullptr;
   }
   bool allowed(const Profile& p) const {
-    return &p == &trialProfile() ? trial.valid() : p.allowed(hydraulics,trialFor(&p));
+    return p.allowed(hydraulics,trialFor(&p));
   }
   static bool acknowledged(JsonVariantConst v) {
     return v.is<bool>() && v.as<bool>();
   }
   bool startAllowed(const Profile& p, JsonVariantConst d) const {
-    if ((p.measurement() || p.corrected()) && d["v"] != 4) return false;
-    if (p.measurement() && !acknowledged(d["calAck"])) return false;
-    if ((&p == &trialProfile() || p.usesTrial()) && !acknowledged(d["trialAck"])) return false;
+    if (d["v"] != 4) return false;
+    if (p.measurement()) {
+      if (!acknowledged(d["calAck"])) return false;
+    } else if (d["recipeVersion"] != int(RecipeVersion) ||
+               (p.usesTrial() && !acknowledged(d["trialAck"]))) return false;
     return allowed(p);
   }
   static bool readModel(JsonVariantConst v, Hydraulics& out) {
@@ -124,6 +137,7 @@ struct Plans {
   void defaults() {
     hydraulics = Hydraulics{};
     trial = Trial{};
+    needsCalibration = false;
     count = 4;
     items[0] = Profile{"クラシック 9 bar", 1, {{"抽出", true, false, 9, 30000, 0, 0, Basis::Sensor, false}}, false};
     items[1] = Profile{"プリインフュージョン",
@@ -146,71 +160,83 @@ struct Plans {
   static bool range(JsonVariantConst v, float a, float b) {
     return v.is<float>() && isfinite(v.as<float>()) && v.as<float>() >= a && v.as<float>() <= b;
   }
-  static bool parse(JsonVariantConst v, Profile& p) {
+  static bool parse(JsonVariantConst v, Profile& p, Basis mode, bool fromEditor) {
     JsonArrayConst a = v["steps"].as<JsonArrayConst>();
     if (!name(v["name"], p.name, sizeof p.name) || !a.size() || a.size() > MaxStages) return false;
-    if (v.containsKey("calibration") && !v["calibration"].is<bool>()) return false;
-    if (v.containsKey("loadTest") && (!v["loadTest"].is<bool>() || v["loadTest"].as<bool>())) return false;
-    p.calibration = v["calibration"] | false;
+    // A built-in measurement can never be placed in an editable slot.
+    if ((v.containsKey("calibration") && (!v["calibration"].is<bool>() || v["calibration"].as<bool>())) ||
+        (v.containsKey("loadTest") && (!v["loadTest"].is<bool>() || v["loadTest"].as<bool>()))) return false;
+    p.calibration = false;
     p.count = 0;
     uint32_t total = 0;
     for (JsonObjectConst j : a) {
       auto& s = p.steps[p.count++];
       if (!name(j["name"], s.name, sizeof s.name) || !j["bar"].is<bool>() || !j["ramp"].is<bool>() ||
-          !j["ms"].is<uint32_t>() || !range(j["ms"], 500, 120000) || !range(j["until"], 0, 13) ||
+          !j["ms"].is<uint32_t>() || !range(j["ms"], 500, 120000) ||
+          (j.containsKey("until") && !range(j["until"], 0, 0)) ||
           (j.containsKey("weight") && !range(j["weight"], 0, 500)))
         return false;
       s.weight = j["weight"] | 0.f;
-      if (s.weight > 0 && (s.weight < 1 || p.count != (int)a.size() || j["until"].as<float>() != 0))
-        return false;
+      if (s.weight > 0 && (s.weight < 1 || p.count != (int)a.size())) return false;
       s.pressure = j["bar"];
-      s.mode = Basis::Sensor;
+      s.mode = s.pressure ? mode : Basis::Sensor;
+      // The editor echoes the currently displayed basis. Reject stale or
+      // mixed recipes rather than interpreting an upstream target as puck bar.
       if (j.containsKey("mode")) {
-        if (j["mode"]=="fixed") s.mode=Basis::Fixed;
-        else if (j["mode"]=="dynamic") s.mode=Basis::Dynamic;
-        else if (j["mode"]=="trial") s.mode=Basis::Trial;
-        else if (j["mode"]!="sensor") return false;
-        if (!s.pressure && s.mode!=Basis::Sensor) return false;
-      }
-      if (j.containsKey("extended") && !j["extended"].is<bool>()) return false;
-      s.extended = j["extended"] | false;
-      if (s.extended && s.mode == Basis::Sensor) return false;
+        if (j["mode"] != modeName(s.mode)) return false;
+      } else if (fromEditor && s.mode != Basis::Sensor) return false;
+      if (j.containsKey("extended") &&
+          (!j["extended"].is<bool>() || (j["extended"].as<bool>() && s.mode == Basis::Sensor)))
+        return false;
+      s.extended = false;
       s.ramp = j["ramp"];
-      s.until = j["until"];
+      s.until = 0;
       s.duration = j["ms"];
-      if (!range(j["value"], s.pressure ? 0.1f : 0,
-                 s.extended ? MaxExtendedPuck : s.pressure ? 13 : 100)) return false;
+      if (!range(j["value"], s.pressure ? 0.1f : 0, s.pressure ? MaxExtendedPuck : 100)) return false;
       s.target = j["value"];
       total += s.duration;
     }
-    return total <= 120000 && (!p.calibration || p.allowed(Hydraulics{}));
+    return total <= 120000;
   }
-  bool read(JsonVariantConst doc) {
-    auto a = doc["profiles"].as<JsonArrayConst>();
-    if (a.isNull() || a.size() > MaxProfiles || !range(doc["kp"], 0, 30) || !range(doc["ki"], 0, 20) ||
-        !doc["rev"].is<uint32_t>())
-      return false;
+  bool readSettings(JsonVariantConst doc) {
+    if (!range(doc["kp"], 0, 30) || !range(doc["ki"], 0, 20) || !doc["rev"].is<uint32_t>() ||
+        (doc.containsKey("drip") && !range(doc["drip"], 0, 10))) return false;
     hydraulics = Hydraulics{};
     if (doc.containsKey("hydraulics") && !readModel(doc["hydraulics"], hydraulics)) return false;
     // Ignore an invalid optional trial without losing unrelated plans.
     trial = Trial{};
     if (doc.containsKey("trial")) readTrial(doc["trial"]);
     drip = doc["drip"] | 1.5f;
-    if (!(drip >= 0 && drip <= 10)) return false;
     kp = doc["kp"];
     ki = doc["ki"];
     rev = doc["rev"];
-    count = 0;
-    for (JsonVariantConst v : a) {
-      if (!parse(v, items[count])) return false;
-      if (!items[count].calibration) ++count;
-    }
-    // Drop old v4 calibration entries. Invalidate cached indices after compaction.
-    // The next normal save persists the new revision and the compacted list.
-    if (static_cast<size_t>(count) != a.size()) ++rev;
     return true;
   }
-  static void writeProfile(JsonObject v, const Profile& p) {
+  // The caller persists this once in a separate file. Do not parse any
+  // previous profile, not even one that happens to share a default name.
+  bool readPrevious(JsonVariantConst doc) {
+    if (doc.containsKey("recipeVersion")) return false;
+    defaults();
+    if (!readSettings(doc)) return false;
+    bindRecipes();
+    ++rev;
+    return true;
+  }
+  bool read(JsonVariantConst doc) {
+    auto a = doc["profiles"].as<JsonArrayConst>();
+    if (doc["recipeVersion"] != int(RecipeVersion) || !doc["needsCalibration"].is<bool>() ||
+        a.isNull() || a.size() > MaxProfiles || !readSettings(doc)) return false;
+    needsCalibration = doc["needsCalibration"];
+    count = 0;
+    const Basis mode = pressureMode();
+    for (JsonVariantConst v : a) {
+      if (!parse(v, items[count], mode, false)) return false;
+      ++count;
+    }
+    bindRecipes();
+    return true;
+  }
+  static void writeProfile(JsonObject v, const Profile& p, bool resolved = true) {
     v["name"] = p.name;
     if (p.calibration) v["calibration"] = true;
     if (&p == &loadProfile()) v["loadTest"] = true;
@@ -220,12 +246,12 @@ struct Plans {
       auto j = steps.createNestedObject();
       j["name"] = s.name;
       j["bar"] = s.pressure;
-      if (s.mode != Basis::Sensor) j["mode"] = modeName(s.mode);
-      if (s.extended) j["extended"] = true;
+      if (resolved && s.mode != Basis::Sensor) j["mode"] = modeName(s.mode);
+      if (resolved && s.extended) j["extended"] = true;
       j["ramp"] = s.ramp;
       j["value"] = s.target;
       j["ms"] = s.duration;
-      j["until"] = s.until;
+      if (resolved) j["until"] = s.until;
       j["weight"] = s.weight;
     }
   }
@@ -235,7 +261,9 @@ struct Plans {
     h["pMax"]=model.pMax; h["qMax"]=model.qMax;
     h["pLoad"]=model.pLoad; h["qLoad"]=model.qLoad;
   }
-  void write(JsonDocument& doc) const {
+  void write(JsonDocument& doc, bool resolved = false) const {
+    doc["recipeVersion"] = int(RecipeVersion);
+    doc["needsCalibration"] = needsCalibration;
     auto h=doc.createNestedObject("hydraulics");
     h["fixed"]=hydraulics.fixed;
     writeModel(h, hydraulics);
@@ -251,14 +279,12 @@ struct Plans {
     doc["ki"] = ki;
     doc["rev"] = rev;
     auto a = doc.createNestedArray("profiles");
-    for (int i = 0; i < count; i++) writeProfile(a.createNestedObject(), items[i]);
+    for (int i = 0; i < count; i++) writeProfile(a.createNestedObject(), items[i], resolved);
   }
   void writeResponse(JsonDocument& doc) const {
-    write(doc);
-    doc["trialModes"]=true;
+    write(doc, true);
     writeProfile(doc.createNestedObject("calibrationProfile"), calibrationProfile());
     writeProfile(doc.createNestedObject("loadProfile"), loadProfile());
-    if (trial.valid()) writeProfile(doc.createNestedObject("trialProfile"), trialProfile());
   }
   bool change(JsonVariantConst d) {
     if (!d["rev"].is<uint32_t>() || d["rev"] != rev) return false;
@@ -276,23 +302,25 @@ struct Plans {
       kp = d["kp"];
       ki = d["ki"];
     } else {
-      if (!d["i"].is<int>()) return false;
+      if (d["v"] != 4 || d["recipeVersion"] != int(RecipeVersion) || !d["i"].is<int>()) return false;
       int i = d["i"];
       if (i < 0 || i > count || i >= MaxProfiles) return false;
       if (d["op"] == "erase" && i < count) {
         for (int k = i + 1; k < count; k++) items[k - 1] = items[k];
         --count;
-      } else if (d["op"] == "save" && !(d["p"]["calibration"] | false)) {
+      } else if (d["op"] == "save") {
         Profile candidate{};
-        if (!parse(d["p"], candidate) || !allowed(candidate)) return false;
-        // Old v4 editors would map 'trial' to raw sensor pressure on save.
-        if ((candidate.usesTrial() || (i<count && items[i].usesTrial())) &&
-            (d["v"] != 4 || !acknowledged(d["trialModes"]))) return false;
+        const Basis mode = pressureMode();
+        if (!parse(d["p"], candidate, mode, true)) return false;
+        bindProfile(candidate, mode);
+        if (!allowed(candidate)) return false;
         items[i] = candidate;
         if (i == count) ++count;
       } else
         return false;
     }
+    if (d["op"] == "saveTrial" || d["op"] == "clearTrial" || d["op"] == "hydraulics")
+      bindRecipes();
     for (int k = 0; k < count; k++) {
       float goal = items[k].steps[items[k].count - 1].weight;
       if (goal > 0 && goal <= drip + .5f) return false;
