@@ -1,4 +1,4 @@
-#include "../src/hydraulics.h"
+#include "../src/control.h"
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -21,7 +21,57 @@ static Hydraulics sample() {
 }
 static void near(float x, float expected) { assert(fabsf(x - expected) < 1e-5f); }
 
+static void sharedCalibration() {
+  Hydraulics normal = sample(), shared = sample();
+  shared.p1 = 3; shared.p2 = 4; shared.pMax = 4.3f; shared.pLoad = 6.6f;
+  assert(shared.dynamicValid());
+  Profile p = {"mixed", 6, {
+    {"fill", false, false, 100, 500, 0, 0, Basis::Sensor},
+    {"shared", true, true, 2.3f, 500, 0, 0, Basis::Trial},
+    {"normal", true, true, 3, 500, 0, 0, Basis::Dynamic},
+    {"fixed", true, false, 2, 500, 0, 0, Basis::Fixed},
+    {"shared", true, false, 1, 500, 0, 0, Basis::Trial},
+    {"raw", true, false, 9, 500, 35, 0, Basis::Sensor}
+  }, false};
+  assert(!p.allowed(normal) && p.allowed(normal,&shared));
+  assert(!p.allowed(Hydraulics{},&shared)); // no fallback for normal stages either
+  p.steps[1].target=2.31f;
+  assert(!p.allowed(normal,&shared));
+  p.steps[1].target=2.3f; // 4.3f + 2.3f can round one float above 6.6f
+  Controller c;
+  c.hydraulics = normal;
+  c.begin(1,0,&p,0,0,&shared);
+  float expected=0, regular=0;
+  for (unsigned t=50; t<3000; t+=50) {
+    float bar=t<=450 ? 0 : 9;
+    expected += (shared.flow(c.output,bar)-expected)/7;
+    regular += (normal.flow(c.output,bar)-regular)/7;
+    c.update(t,bar,bar,true,0);
+    assert(c.running());
+    if (t==500) {
+      near(c.from,2.3f);
+      near(c.flow,expected);
+      assert(c.target<=shared.pLoad);
+    }
+    if (c.index==1 || c.index==4) {
+      near(c.drop,shared.offset(expected));
+      assert(c.target<=shared.pLoad);
+    }
+    if (c.index==2) near(c.drop,normal.offset(regular));
+    if (c.index==3) near(c.target,7);
+    if (c.index==5) assert(c.target==9 && isnan(c.puckTarget));
+  }
+  c.update(3000,9,9,true,33.5f);
+  assert(!c.running() && !strcmp(c.reason,"weight"));
+  c.begin(1,0,&p,0,0);
+  assert(!c.running() && !strcmp(c.reason,"model")); // no stale snapshot
+  c.begin(1,0,&p,0,0,&shared);
+  c.update(50,14,0,true,0);
+  assert(!c.running() && !strcmp(c.reason,"pressure"));
+}
+
 int main() {
+  sharedCalibration();
   Hydraulics empty;
   assert(!empty.fixedValid() && !empty.valveValid() && !empty.dynamicValid());
   assert(isnan(empty.flow(50, 5)) && isnan(empty.offset(2)));

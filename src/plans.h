@@ -51,13 +51,16 @@ struct Plans {
     return -1;
   }
   Hydraulics hydraulics;
-  // Only the reserved profile can opt into the provisional model. A copied
-  // or similarly named user recipe must use the regular calibration.
+  // Preserve the legacy preset's 'dynamic' step. User recipes must opt in
+  // per stage with 'trial'; 'dynamic' still uses normal calibration.
   const Hydraulics& modelFor(const Profile* p) const {
     return p == &trialProfile() ? trial.hydraulics : hydraulics;
   }
+  const Hydraulics* trialFor(const Profile* p) const {
+    return p && p->usesTrial() && trial.valid() ? &trial.hydraulics : nullptr;
+  }
   bool allowed(const Profile& p) const {
-    return &p == &trialProfile() ? trial.valid() : p.allowed(hydraulics);
+    return &p == &trialProfile() ? trial.valid() : p.allowed(hydraulics,trialFor(&p));
   }
   static bool acknowledged(JsonVariantConst v) {
     return v.is<bool>() && v.as<bool>();
@@ -65,7 +68,7 @@ struct Plans {
   bool startAllowed(const Profile& p, JsonVariantConst d) const {
     if ((p.calibration || p.corrected()) && d["v"] != 4) return false;
     if (p.calibration && !acknowledged(d["calAck"])) return false;
-    if (&p == &trialProfile() && !acknowledged(d["trialAck"])) return false;
+    if ((&p == &trialProfile() || p.usesTrial()) && !acknowledged(d["trialAck"])) return false;
     return allowed(p);
   }
   static bool readModel(JsonVariantConst v, Hydraulics& out) {
@@ -148,6 +151,7 @@ struct Plans {
       if (j.containsKey("mode")) {
         if (j["mode"]=="fixed") s.mode=Basis::Fixed;
         else if (j["mode"]=="dynamic") s.mode=Basis::Dynamic;
+        else if (j["mode"]=="trial") s.mode=Basis::Trial;
         else if (j["mode"]!="sensor") return false;
         if (!s.pressure && s.mode!=Basis::Sensor) return false;
       }
@@ -228,6 +232,7 @@ struct Plans {
   }
   void writeResponse(JsonDocument& doc) const {
     write(doc);
+    doc["trialModes"]=true;
     writeProfile(doc.createNestedObject("calibrationProfile"), calibrationProfile());
     if (trial.valid()) writeProfile(doc.createNestedObject("trialProfile"), trialProfile());
   }
@@ -253,8 +258,13 @@ struct Plans {
       if (d["op"] == "erase" && i < count) {
         for (int k = i + 1; k < count; k++) items[k - 1] = items[k];
         --count;
-      } else if (d["op"] == "save" && !(d["p"]["calibration"] | false) &&
-                 parse(d["p"], items[i]) && allowed(items[i])) {
+      } else if (d["op"] == "save" && !(d["p"]["calibration"] | false)) {
+        Profile candidate{};
+        if (!parse(d["p"], candidate) || !allowed(candidate)) return false;
+        // Old v4 editors would map 'trial' to raw sensor pressure on save.
+        if ((candidate.usesTrial() || (i<count && items[i].usesTrial())) &&
+            (d["v"] != 4 || !acknowledged(d["trialModes"]))) return false;
+        items[i] = candidate;
         if (i == count) ++count;
       } else
         return false;

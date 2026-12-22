@@ -14,12 +14,26 @@
   const trialProfile={name:'暫定 2 bar 蒸らし',steps:[
     {...phase('蒸らし',2,8),mode:'dynamic'},{...phase('休止',0,5),bar:false},phase('抽出',9,30,false,35)
   ]}
-  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile}
+  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,trialModes:true}
   const profileAt=i=>i===9?plans.trialProfile:i===8?calibrationProfile:profiles[i]
+  const usesTrial=plan=>plan?.steps.some(s=>s.mode==='trial')
+  const corrected=s=>['fixed','dynamic','trial'].includes(s.mode)
+  const modelFor=(mode,id)=>mode==='trial'||id===9?plans.trial?.hydraulics:plans.hydraulics
   function validTrial({source,maxSource,loadSource,hydraulics:h}={}){
     return [source,maxSource,loadSource].every(id=>Number.isInteger(id)&&id>0&&id<=0xffffffff)&&
       source!==loadSource&&maxSource!==loadSource&&previewHydraulics(h)&&
       !('fixed' in h)&&h.pMax+2<=h.pLoad
+  }
+  function validProfile(plan,id){
+    return Array.isArray(plan?.steps)&&plan.steps.length>0&&plan.steps.length<=8&&plan.steps.every(s=>{
+      if(!s||typeof s.bar!=='boolean'||!Number.isFinite(s.value)||
+         s.value<(s.bar?0.1:0)||s.value>(s.bar?13:100))return false
+      if(s.mode===undefined||s.mode==='sensor')return true
+      if(!s.bar||!corrected(s))return false
+      const h=modelFor(s.mode,id)
+      if(s.mode==='fixed')return h.fixed>=.1&&h.fixed<=10&&s.value+h.fixed<=13
+      return previewHydraulics(h)&&s.value+h.pMax<=h.pLoad
+    })
   }
   // Synthetic plateaus [bar, command %, g/s]. No parameters are pre-applied.
   const valve=[[4,23,0],[4.5,31,.4],[5,42,1.2],[5.5,52,2],[6,65,2.8],[6.5,81,3.6],[6.8,100,4.2]]
@@ -50,9 +64,10 @@
       if(opt.method==='POST'){
         const x=JSON.parse(opt.body.get('change'))
         if(x.rev!==plans.rev||start!==null||stopAt!==null)return reply(undefined,409)
-        if((x.op==='save'||x.op==='erase')&&(x.i>=8||x.p?.calibration))return reply(undefined,422)
+        if((x.op==='save'||x.op==='erase')&&(!Number.isInteger(x.i)||x.i<0||x.i>profiles.length||x.i>=8||x.p?.calibration))return reply(undefined,422)
         if(x.op==='save'){
-          if(x.p.steps.some(s=>s.bar&&s.mode&&s.mode!=='sensor'&&!estimate(s.mode,s.value,0)))
+          if(x.v!==4||!validProfile(x.p,x.i)||
+             ((usesTrial(x.p)||usesTrial(profiles[x.i]))&&x.trialModes!==true))
             return reply(undefined,422)
           profiles[x.i]=x.p
         }
@@ -86,10 +101,11 @@
   }
   function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=now();code=reason}
   // The simulated flow is a visual stand-in, not a prediction for a physical machine.
-  function estimate(mode,value,ms,h=plans.hydraulics){
-    if(mode==='dynamic'&&!(h.pLoad>=h.pMax+1&&h.qLoad>0&&h.qLoad<h.qMax&&value+h.pMax<=h.pLoad))return null
-    const flow=mode==='dynamic'?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
-    const drop=mode==='dynamic'?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
+  function estimate(mode,value,ms){
+    const h=modelFor(mode,profileId),dynamic=mode==='dynamic'||mode==='trial'
+    if(!h||dynamic&&value+h.pMax>h.pLoad)return null
+    const flow=dynamic?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
+    const drop=dynamic?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
     if(!Number.isFinite(drop)||drop<=0||value+drop>13)return null
     return {drop,flow,puckTarget:value,target:value+drop}
   }
@@ -104,7 +120,6 @@
           const dt=(t-start-elapsed)/1000
           elapsed=t-start
           if(plan){
-            const h=profileId===9?plans.trial.hydraulics:plans.hydraulics
             let ms=elapsed-phaseStart,s=plan.steps[phaseId]
             if(ms>=s.ms||(s.until&&p>=s.until)){
               if(s.weight||(s.until&&p<s.until))halt('threshold')
@@ -113,16 +128,21 @@
                 phaseStart=elapsed
                 ms=0
                 s=plan.steps[++phaseId]
-                const drop=estimate(s.mode,0,0,h)?.drop||0
-                from=!s.bar?previousPower:Math.max(0,p-(s.mode==='fixed'||s.mode==='dynamic'?drop:0))
+                if(!s.bar)from=previousPower
+                else if(!corrected(s))from=Math.max(0,p)
+                else{
+                  const h=modelFor(s.mode,profileId)
+                  const cap=s.mode==='fixed'?13-h.fixed:h.pLoad-h.pMax
+                  from=Math.min(cap,Math.max(0,p-estimate(s.mode,0,0).drop))
+                }
               }
             }
             const v=s.ramp?from+(s.value-from)*Math.min(1,ms/s.ms):s.value
             stage=s.name
             target=s.bar?v:null
-            if(s.mode==='fixed'||s.mode==='dynamic'){
+            if(corrected(s)){
               pressureMode=s.mode
-              const model=estimate(s.mode,v,ms,h)
+              const model=estimate(s.mode,v,ms)
               if(!model)return halt('model')
               ;({target,puckTarget,drop,flow}=model)
             }
@@ -164,12 +184,16 @@
       const d=JSON.parse(data)
       if(d.cmd==='tare')g=0
       if(d.cmd==='start'){
-        if(!Number.isInteger(d.index)||start!==null||stopAt!==null)return
-        if(d.index===9&&(d.v!==4||d.rev!==plans.rev||d.trialAck!==true||!plans.trial||Math.abs(g)>.3))return
-        if(d.index===8&&(!d.calAck||Math.abs(g)>.3))return
+        if(!Number.isInteger(d.index)||d.rev!==plans.rev||start!==null||stopAt!==null)return
+        const plan=profileAt(d.index)
+        if(d.index!==-1&&!validProfile(plan,d.index))return
+        if((plan?.calibration||plan?.steps.some(corrected))&&d.v!==4)return
+        if((d.index===9||usesTrial(plan))&&d.trialAck!==true)return
+        if(plan?.calibration&&d.calAck!==true)return
+        if((plan?.calibration||plan?.steps.at(-1).weight)&&Math.abs(g)>.3)return
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=0
-        estimates=!!profileAt(profileId)?.steps.some(s=>s.mode==='fixed'||s.mode==='dynamic')
+        estimates=!!plan?.steps.some(corrected)
         record(0,p,0,g)
       }
       if(d.cmd==='set'){manual=d.power;if(!manual)halt('stop')}

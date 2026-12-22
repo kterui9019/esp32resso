@@ -414,7 +414,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.kp = plans.kp;
     pump.ki = plans.ki;
     pump.hydraulics = plans.modelFor(selected);
-    pump.begin(id, now, selected, power, pressure);
+    pump.begin(id, now, selected, power, pressure, plans.trialFor(selected));
     if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
     logbook.calibration = pump.profile && pump.profile->calibration;

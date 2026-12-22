@@ -86,6 +86,79 @@ static void persistence() {
   assert(!doc.containsKey("trial") && !doc.containsKey("trialProfile"));
 }
 
+static void sharedTrial() {
+  Plans p = configured();
+  DynamicJsonDocument d(4096);
+  assert(!deserializeJson(d, R"({"rev":2,"v":4,"op":"save","i":4,"p":{"name":"custom","steps":[
+    {"name":"pre","mode":"trial","bar":true,"value":4,"ms":1000,"until":0,"ramp":true},
+    {"name":"brew","bar":true,"value":9,"ms":30000,"until":0,"weight":35,"ramp":false}
+  ]}})"));
+  auto save = [&]() { return p.change(d.as<JsonVariantConst>()); };
+  assert(!save());
+  d["trialModes"]=true;
+  JsonObject step=d["p"]["steps"][0];
+  step["value"]=4.1;
+  assert(!save());
+  step["value"]=4;
+  step["bar"]=false;
+  assert(!save());
+  step["bar"]=true;
+  assert(save() && p.count==5 && p.rev==3);
+  auto custom=p.byId(4);
+  assert(custom && custom->corrected() && custom->usesTrial());
+  assert(p.allowed(*custom) && p.trialFor(custom)==&p.trial.hydraulics);
+  assert(!p.trialFor(p.byId(0)) && !p.trialFor(nullptr));
+  d["rev"]=p.rev;
+  step["mode"]="sensor";
+  d.remove("trialModes");
+  assert(!save() && custom->usesTrial()); // old editor cannot strip trial mode
+  d["v"]=3;
+  d["trialAck"]=true;
+  auto canStart=[&]() { return p.startAllowed(*custom,d.as<JsonVariantConst>()); };
+  assert(!canStart());
+  d["v"]=4;
+  d["trialAck"]=1;
+  assert(!canStart());
+  d["trialAck"]=true;
+  assert(canStart());
+
+  DynamicJsonDocument doc(Plans::JsonCapacity);
+  p.writeResponse(doc);
+  assert(doc["trialModes"]==true && doc["profiles"][4]["steps"][0]["mode"]=="trial");
+  assert(!doc["profiles"][4].containsKey("hydraulics"));
+  doc.clear();
+  p.write(doc);
+  std::string out;
+  serializeJson(doc,out);
+  Plans loaded{};
+  assert(!deserializeJson(doc,out) && loaded.read(doc.as<JsonVariantConst>()));
+  assert(loaded.count==5 && loaded.allowed(loaded.items[4]) && loaded.items[4].usesTrial());
+  doc["trial"]["hydraulics"]["qLoad"]=0;
+  assert(loaded.read(doc.as<JsonVariantConst>()) && loaded.count==5);
+  assert(!loaded.allowed(loaded.items[4]) && loaded.allowed(loaded.items[0]));
+
+  // Replacing or deleting the global fit affects every reference. Do not
+  // run with a different calibration or delete the recipe while unavailable.
+  assert(!deserializeJson(d,saveTrial));
+  d["rev"]=p.rev;
+  d["trial"]["hydraulics"]["pLoad"]=10;
+  assert(save() && p.byId(9) && !canStart());
+  d["rev"]=p.rev;
+  d["trial"]["hydraulics"]["pLoad"]=11;
+  assert(save() && canStart() && p.trialFor(custom)->pLoad==11);
+  p.hydraulics=p.trial.hydraulics;
+  d["rev"]=p.rev;
+  d["op"]="clearTrial";
+  assert(save() && !p.byId(9) && p.byId(4)==custom && !canStart());
+  assert(!p.allowed(*custom) && p.allowed(p.items[0]));
+  d["op"]="save";
+  d["rev"]=p.rev;
+  d["i"]=5;
+  d["trialModes"]=true;
+  Plans::writeProfile(d.createNestedObject("p"),*custom);
+  assert(!save());
+}
+
 static void fullPlans() {
   Plans p = configured(), loaded{};
   p.count = MaxProfiles;
@@ -165,6 +238,7 @@ static void startsAndStops() {
 
 int main() {
   persistence();
+  sharedTrial();
   fullPlans();
   startsAndStops();
   puts("Provisional model, built-in recipe, acknowledgements and stop guards OK");
