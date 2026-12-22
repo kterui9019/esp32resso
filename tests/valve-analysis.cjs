@@ -38,11 +38,50 @@ near(valve.qMax,4.4)
 assert.deepEqual([valve.u1,valve.u2], [34,52])
 assert.deepEqual(analyzeValve(valid).valve, valve)
 
+// Bounded pressure oscillation with a linear increase in cup weight. The
+// last two pressure targets are above the attainable free-flow pressure.
+const pulsing = archive([
+  [2,0,60],[4.7,2.5,56],[4.9,3.2,60],[5.2,4.4,68],
+  [5.4,5.8,83],[5.4,6,98],[5.6,6.1,100]
+])
+for (const r of pulsing) {
+  if (r[0] >= 8000 && r[0] < 56000) r[1] += .58 * Math.sin(r[0] * 2 * Math.PI / 1000)
+}
+const clean = analyzeValve(pulsing)
+assert(clean.valve, clean.reason)
+near(clean.valve.q1,2.5)
+near(clean.valve.q2,4.4)
+near(clean.valve.qMax,6.1)
+assert(clean.rows[1].pulsing && clean.rows[3].pulsing && clean.rows[6].pulsing)
+assert(clean.rows[4].reason && clean.rows[5].reason)
+assert.deepEqual(clean.rows.map((r,i)=>r.selected ? i+1 : 0).filter(Boolean),[2,4,7])
+assert(analyzeLoad(pulsing.filter(s=>s[0]>=48000)).reason)
+
+// A falling flow at unchanged 100% output invalidates the cap. A good early
+// segment must not silently replace it, even if the pressure looks steady.
+for (const pressureDrop of [0, .8]) {
+  const falling = pulsing.map(([t,p,u,g]) => t >= 53000 && t < 56000
+    ? [t,p-pressureDrop,u,g - 4*(t-53000)/1000] : [t,p,u,g])
+  const f = analyzeValve(falling)
+  assert.equal(f.valve,null)
+  assert.match(f.reason,/給水/)
+  assert.match(f.rows[6].reason,/流量が低下/)
+  assert(!f.rows[1].reason && !f.rows[3].reason)
+  assert(!f.rows.some(r=>r.selected))
+}
+
 function reject(samples) {
   const result = analyzeValve(samples)
   assert.equal(result.valve, null)
   assert(result.reason)
 }
+for (const corrupt of [
+  (t,p) => p + .2*(t-53500)/1000,
+  (t,p) => p + (t === 53500 ? 1.5 : 0),
+  t => 5.5 + (t>=53000 && t<=53400 ? .7*Math.cos((t-53000)*Math.PI/100) : 0),
+  (t,p) => 5.5 + 1.1*Math.sin(t*2*Math.PI/1000),
+  (t,p) => 5.5 + .4*Math.sin(t*2*Math.PI/4000)
+]) reject(pulsing.map(([t,p,u,g]) => [t,t>=51500 && t<=55800 ? corrupt(t,p) : p,u,g]))
 for (const bad of [undefined, [], [null], [[1]], valid.slice(0,1000),
   archive(steps.map(([p,q]) => [p,q,50])),
   archive(steps.map(([p,,u]) => [p,.6,u])),
@@ -53,6 +92,8 @@ for (const bad of [undefined, [], [null], [[1]], valid.slice(0,1000),
 for (const corrupt of [
   r => {r[20][0] = r[19][0]},
   r => r.splice(100,3),
+  r => {r[990][2] = 99},
+  r => {r[990][3] = null},
   r => {r[1060][3] = null},
   r => {r[1060][1] = NaN},
   r => {r[1060][2] = 99},
