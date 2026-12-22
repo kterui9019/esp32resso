@@ -33,10 +33,32 @@ const path=require('node:path')
     await page.click('#fitValve')
     await text('fitNotice','反映')
     await page.waitForSelector('#curve:visible')
+    assert.equal(await page.locator('#fitRows small').filter({hasText:'採用'}).count(),3)
+    const fields=()=>page.locator('#valveData input,#loadData input,#fixed').evaluateAll(xs=>xs.map(x=>x.value))
+    const original=await fields()
+    await page.evaluate(()=>{
+      const mock=window.fetch
+      window.fetch=async(path,opt)=>{
+        const response=await mock(path,opt)
+        if(path!=='/shot?id=1')return response
+        const data=await response.json()
+        for(const s of data.samples){
+          if(s[0]>=8000)s[1]+=.55*Math.sin(s[0]*2*Math.PI/1000)
+          if(s[0]>=53000)s[3]-=3*(s[0]-53000)/1000
+        }
+        return new Response(JSON.stringify(data))
+      }
+    })
+    await page.click('#fitValve')
+    await text('fitNotice','給水')
+    await text('fitRows','脈動')
+    assert.equal(await page.locator('#fitRows small').filter({hasText:'採用'}).count(),0)
+    assert.deepEqual(await fields(),original)
     await fits()
     await page.click('#fitLoad')
     await text('fitNotice','別の')
     await page.selectOption('#calShot','2')
+    assert.equal(await page.locator('#fitRows p').count(),0)
     page.once('dialog',d=>d.accept())
     await page.click('#fitLoad')
     await text('modelInfo','4.7 bar')

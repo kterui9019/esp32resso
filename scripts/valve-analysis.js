@@ -19,7 +19,51 @@ function emptyPlateau(reason) {
   return {p:null, q:null, power:null, reason}
 }
 
-function measurePlateau(points) {
+function rate(points, column) {
+  const t = points.reduce((sum,s) => sum + s[0], 0) / points.length
+  const value = points.reduce((sum,s) => sum + s[column], 0) / points.length
+  let xy = 0, xx = 0
+  for (const s of points) {
+    const dt = (s[0] - t) / 1000
+    xy += dt * (s[column] - value)
+    xx += dt * dt
+  }
+  return xy / xx
+}
+
+// A repeating pressure ripple can have a steady mean. Never smooth the
+// recorded values used for the fit, the weight checks or the live controller.
+function stableRipple(points, p, sd) {
+  if (sd > .5 || Math.abs(rate(points,1)) > .1) return false
+  let side = 0, crossings = 0, firstCross, lastCross
+  for (let i = 0; i < points.length; i++) {
+    const diff = points[i][1] - p
+    if (Math.abs(diff) > 1 || (i && Math.abs(points[i][1] - points[i-1][1]) > .9))
+      return false
+    if (Math.abs(diff) <= .16) continue
+    if (side && side !== Math.sign(diff)) {
+      if (!crossings) firstCross = points[i][0]
+      lastCross = points[i][0]
+      crossings++
+    }
+    side = Math.sign(diff)
+  }
+  if (crossings < 4 || lastCross - firstCross < 2000) return false
+  // Check every complete 1.5 s moving average against the original limits.
+  let sum = 0, start = 0, squared = 0, count = 0
+  for (let i = 0; i < points.length; i++) {
+    sum += points[i][1]
+    if (points[i][0] - points[0][0] < 1500) continue
+    while (points[i][0] - points[start][0] >= 1500) sum -= points[start++][1]
+    const error = sum / (i - start + 1) - p
+    if (Math.abs(error) > .45) return false
+    squared += error * error
+    count++
+  }
+  return count > 0 && Math.sqrt(squared / count) <= .16
+}
+
+function measurePlateau(points, allowRipple = false) {
   const n = points.length
   if (n < 28 || points[n-1][0] - points[0][0] < 4000)
     return emptyPlateau('安定区間が4秒未満です')
@@ -32,12 +76,14 @@ function measurePlateau(points) {
   const p = mean(s => s[1]), power = mean(s => s[2])
   const t = mean(s => s[0]), g = mean(s => s[3])
   const dt = s => (s[0] - t) / 1000
-  const q = mean(s => dt(s) * (s[3] - g)) / mean(s => dt(s) ** 2)
+  const q = rate(points,3)
   const rounded = x => Math.round(x * 10000) / 10000
-  const row = reason => ({p:rounded(p), q:rounded(q), power:rounded(power), reason})
+  const sd = Math.sqrt(mean(s => (s[1] - p) ** 2))
+  const pulsing = sd > .16 || points.some(s => Math.abs(s[1] - p) > .45)
+  const row = reason => ({p:rounded(p), q:rounded(q), power:rounded(power), reason,
+                          sd:rounded(sd), pulsing:!reason && pulsing})
   if (q < .1 || q > 15) return row('流量が不足または範囲外です')
-  if (points.some(s => Math.abs(s[1] - p) > .45) ||
-      Math.sqrt(mean(s => (s[1] - p) ** 2)) > .16)
+  if (pulsing && !(allowRipple && stableRipple(points,p,sd)))
     return row('圧力が安定していません')
   if (points.some(s => !s[2] || Math.abs(s[2] - power) > 12))
     return row('出力が安定していません')
@@ -53,6 +99,24 @@ function measurePlateau(points) {
   return row('')
 }
 
+// Compare disjoint intervals of the commanded full-output stage. The tail
+// after 56 s is post-stop drainage and must never enter this comparison.
+function fullOutputIssue(samples) {
+  const full = samples.filter(s => s[0] >= 48500 && s[0] <= 55800)
+  if (full.some(([,p,u,g]) => u !== 100 || !Number.isFinite(g) || !Number.isFinite(p) ||
+      p < 0 || p > 10 || g < -1 || g > 3000))
+    return '最大出力区間の指令・圧力・重量を確認してください'
+  const first = full.filter(s => s[0] < 52000)
+  const last = full.filter(s => s[0] >= 53000)
+  if (first.length < 2 || last.length < 2 ||
+      first[first.length-1][0] - first[0][0] < 3200 || last[last.length-1][0] - last[0][0] < 2500)
+    return '最大出力区間の記録が不足しています'
+  const before = rate(first,3), after = rate(last,3)
+  if (before >= 1 && after < before * .65 && before - after >= 1)
+    return '100%指令中に流量が低下（'+before.toFixed(2)+' → '+after.toFixed(2)+' g/s）。給水とタンクの取り付けを確認してください'
+  return ''
+}
+
 function analyzeValve(samples) {
   const rows = []
   const fail = reason => ({rows, valve:null, reason})
@@ -64,7 +128,7 @@ function analyzeValve(samples) {
   for (let i = 0; i < 7; i++) {
     const start = i * 8000
     const window = samples.filter(s => s[0] >= start + 3500 && s[0] <= start + 7800)
-    const row = measurePlateau(window)
+    const row = measurePlateau(window, true)
     if (!row.reason) {
       if (row.p > 10) row.reason = '圧力が校正範囲外です'
       else if (i === 6 && row.power !== 100) row.reason = '100%出力の記録が必要です'
@@ -74,10 +138,15 @@ function analyzeValve(samples) {
     rows.push(row)
   }
   const cap = rows[6]
-  if (cap.reason) return fail('最大出力の測定を確認してください')
+  const issue = fullOutputIssue(samples)
+  if (issue) {
+    cap.reason = issue
+    return fail(issue)
+  }
+  if (cap.reason) return fail('最大出力の測定で'+cap.reason)
   const valid = rows.slice(0, 6).filter(r => !r.reason)
   if (valid.length < 2) return fail('安定して通水した工程が2点以上必要です')
-  let valve = null, score = Infinity
+  let pair = null, score = Infinity
   for (const a of valid) for (const b of valid) {
     const dp = b.p - a.p, dq = b.q - a.q
     if (dp < .3 || dq < .5 || b.p > cap.p || b.q > cap.q ||
@@ -88,10 +157,14 @@ function analyzeValve(samples) {
     const cost = Math.abs(a.q - 1) + Math.abs(b.q - 2.5)
     if (cost >= score) continue
     score = cost
-    valve = {p1:a.p, q1:a.q, u1:a.power, p2:b.p, q2:b.q, u2:b.power,
-             pMax:cap.p, qMax:cap.q}
+    pair = [a,b]
   }
-  return valve ? {rows, valve, reason:''} : fail('圧力・流量・出力の増加と測定間隔を確認してください')
+  if (!pair) return fail('圧力・流量・出力の増加と測定間隔を確認してください')
+  const [a,b] = pair
+  a.selected = b.selected = cap.selected = true
+  const valve = {p1:a.p, q1:a.q, u1:a.power, p2:b.p, q2:b.q, u2:b.power,
+                 pMax:cap.p, qMax:cap.q}
+  return {rows, valve, reason:''}
 }
 
 // A separate loaded run is necessary. Never infer pump capacity under load
