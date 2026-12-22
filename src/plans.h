@@ -13,21 +13,21 @@ struct Plans {
   static const Profile& calibrationProfile() {
     static const Profile cal = {
       "バルブ校正", 7,
-      {{"測定 1", true, false, 4,   8000, 0, 0, Basis::Sensor},
-       {"測定 2", true, false, 4.5, 8000, 0, 0, Basis::Sensor},
-       {"測定 3", true, false, 5,   8000, 0, 0, Basis::Sensor},
-       {"測定 4", true, false, 5.5, 8000, 0, 0, Basis::Sensor},
-       {"測定 5", true, false, 6,   8000, 0, 0, Basis::Sensor},
-       {"測定 6", true, false, 6.5, 8000, 0, 0, Basis::Sensor},
-       {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor}}, true};
+      {{"測定 1", true, false, 4,   8000, 0, 0, Basis::Sensor, false},
+       {"測定 2", true, false, 4.5, 8000, 0, 0, Basis::Sensor, false},
+       {"測定 3", true, false, 5,   8000, 0, 0, Basis::Sensor, false},
+       {"測定 4", true, false, 5.5, 8000, 0, 0, Basis::Sensor, false},
+       {"測定 5", true, false, 6,   8000, 0, 0, Basis::Sensor, false},
+       {"測定 6", true, false, 6.5, 8000, 0, 0, Basis::Sensor, false},
+       {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor, false}}, true};
     return cal;
   }
   static const Profile& trialProfile() {
     static const Profile pre = {
       "暫定 2 bar 蒸らし", 3,
-      {{"蒸らし", true,  false, 2,  8000,  0, 0, Basis::Dynamic},
-       {"休止",   false, false, 0,  5000,  0, 0, Basis::Sensor},
-       {"抽出",   true,  false, 9, 30000, 35, 0, Basis::Sensor}}, false};
+      {{"蒸らし", true,  false, 2,  8000,  0, 0, Basis::Dynamic, false},
+       {"休止",   false, false, 0,  5000,  0, 0, Basis::Sensor, false},
+       {"抽出",   true,  false, 9, 30000, 35, 0, Basis::Sensor, false}}, false};
     return pre;
   }
   struct Trial {
@@ -109,15 +109,15 @@ struct Plans {
     hydraulics = Hydraulics{};
     trial = Trial{};
     count = 4;
-    items[0] = Profile{"クラシック 9 bar", 1, {{"抽出", true, false, 9, 30000, 0, 0, Basis::Sensor}}, false};
+    items[0] = Profile{"クラシック 9 bar", 1, {{"抽出", true, false, 9, 30000, 0, 0, Basis::Sensor, false}}, false};
     items[1] = Profile{"プリインフュージョン",
                        2,
-                       {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor}, {"抽出", true, false, 9, 24000, 0, 0, Basis::Sensor}}, false};
+                       {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor, false}, {"抽出", true, false, 9, 24000, 0, 0, Basis::Sensor, false}}, false};
     items[2] = Profile{"減圧 9 → 6 bar",
                        2,
-                       {{"抽出", true, false, 9, 12000, 0, 0, Basis::Sensor}, {"減圧", true, true, 6, 18000, 0, 0, Basis::Sensor}}, false};
+                       {{"抽出", true, false, 9, 12000, 0, 0, Basis::Sensor, false}, {"減圧", true, true, 6, 18000, 0, 0, Basis::Sensor, false}}, false};
     items[3] = Profile{
-        "DOT 36 g", 2, {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor}, {"抽出", true, false, 9, 40000, 36, 0, Basis::Sensor}}, false};
+        "DOT 36 g", 2, {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor, false}, {"抽出", true, false, 9, 40000, 36, 0, Basis::Sensor, false}}, false};
   }
   static bool name(JsonVariantConst v, char* dest, size_t cap) {
     const char* s = v.as<const char*>();
@@ -155,10 +155,14 @@ struct Plans {
         else if (j["mode"]!="sensor") return false;
         if (!s.pressure && s.mode!=Basis::Sensor) return false;
       }
+      if (j.containsKey("extended") && !j["extended"].is<bool>()) return false;
+      s.extended = j["extended"] | false;
+      if (s.extended && s.mode == Basis::Sensor) return false;
       s.ramp = j["ramp"];
       s.until = j["until"];
       s.duration = j["ms"];
-      if (!range(j["value"], s.pressure ? 0.1f : 0, s.pressure ? 13 : 100)) return false;
+      if (!range(j["value"], s.pressure ? 0.1f : 0,
+                 s.extended ? MaxExtendedPuck : s.pressure ? 13 : 100)) return false;
       s.target = j["value"];
       total += s.duration;
     }
@@ -199,6 +203,7 @@ struct Plans {
       j["name"] = s.name;
       j["bar"] = s.pressure;
       if (s.mode != Basis::Sensor) j["mode"] = modeName(s.mode);
+      if (s.extended) j["extended"] = true;
       j["ramp"] = s.ramp;
       j["value"] = s.target;
       j["ms"] = s.duration;

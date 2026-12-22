@@ -28,11 +28,12 @@
     return Array.isArray(plan?.steps)&&plan.steps.length>0&&plan.steps.length<=8&&plan.steps.every(s=>{
       if(!s||typeof s.bar!=='boolean'||!Number.isFinite(s.value)||
          s.value<(s.bar?0.1:0)||s.value>(s.bar?13:100))return false
-      if(s.mode===undefined||s.mode==='sensor')return true
+      if(s.extended!==undefined&&typeof s.extended!=='boolean')return false
+      if(s.mode===undefined||s.mode==='sensor')return !s.extended
       if(!s.bar||!corrected(s))return false
       const h=modelFor(s.mode,id)
-      if(s.mode==='fixed')return h.fixed>=.1&&h.fixed<=10&&s.value+h.fixed<=13
-      return previewHydraulics(h)&&s.value+h.pMax<=h.pLoad
+      if(s.mode==='fixed')return h.fixed>=.1&&h.fixed<=10&&(s.extended?s.value<=9:s.value+h.fixed<=13)
+      return previewHydraulics(h)&&(s.extended?s.value<=9:s.value+h.pMax<=h.pLoad)
     })
   }
   // Synthetic plateaus [bar, command %, g/s]. No parameters are pre-applied.
@@ -52,7 +53,7 @@
   const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]]),3:ripple}
   const now=()=>Math.round(performance.now())
   let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
-  let phaseStart=0,from=0,previousPower=0,estimates=false
+  let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
     if(estimates)row.push(goal,puck,flow)
@@ -101,13 +102,13 @@
   }
   function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=now();code=reason}
   // The simulated flow is a visual stand-in, not a prediction for a physical machine.
-  function estimate(mode,value,ms){
+  function estimate({mode,extended},value,ms){
     const h=modelFor(mode,profileId),dynamic=mode==='dynamic'||mode==='trial'
-    if(!h||dynamic&&value+h.pMax>h.pLoad)return null
+    if(!h||!Number.isFinite(value)||(!extended&&dynamic&&value+h.pMax>h.pLoad))return null
     const flow=dynamic?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
     const drop=dynamic?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
-    if(!Number.isFinite(drop)||drop<=0||value+drop>13)return null
-    return {drop,flow,puckTarget:value,target:value+drop}
+    if(!Number.isFinite(drop)||drop<=0||(!extended&&value+drop>13))return null
+    return {drop,flow,puckTarget:value,target:Math.min(13,value+drop)}
   }
   window.WebSocket=class {
     constructor(){
@@ -132,8 +133,9 @@
                 else if(!corrected(s))from=Math.max(0,p)
                 else{
                   const h=modelFor(s.mode,profileId)
-                  const cap=s.mode==='fixed'?13-h.fixed:h.pLoad-h.pMax
-                  from=Math.min(cap,Math.max(0,p-estimate(s.mode,0,0).drop))
+                  const cap=s.extended?9:s.mode==='fixed'?13-h.fixed:h.pLoad-h.pMax
+                  const same=plan.steps[phaseId-1].mode===s.mode&&previousGoal!=null
+                  from=Math.min(cap,same?previousGoal:Math.max(0,p-estimate(s,0,0).drop))
                 }
               }
             }
@@ -142,7 +144,7 @@
             target=s.bar?v:null
             if(corrected(s)){
               pressureMode=s.mode
-              const model=estimate(s.mode,v,ms)
+              const model=estimate(s,v,ms)
               if(!model)return halt('model')
               ;({target,puckTarget,drop,flow}=model)
             }
@@ -158,6 +160,7 @@
           if(plan?.steps.at(-1).weight&&g>=plan.steps.at(-1).weight-plans.drip)halt('weight')
           if(elapsed>=120000)halt('time')
           previousPower=power
+          previousGoal=puckTarget
           record(elapsed,p,power,g,puckTarget,puck,flow)
         }else{
           p*=.8
@@ -193,6 +196,7 @@
         if((plan?.calibration||plan?.steps.at(-1).weight)&&Math.abs(g)>.3)return
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=0
+        previousGoal=null
         estimates=!!plan?.steps.some(corrected)
         record(0,p,0,g)
       }

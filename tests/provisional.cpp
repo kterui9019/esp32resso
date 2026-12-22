@@ -159,6 +159,49 @@ static void sharedTrial() {
   assert(!save());
 }
 
+static void extendedTrial() {
+  Plans p = configured();
+  DynamicJsonDocument d(4096);
+  assert(!deserializeJson(d, R"({"v":4,"rev":2,"op":"save","i":4,"trialModes":true,
+    "p":{"name":"extended","steps":[
+      {"name":"brew","mode":"trial","bar":true,"value":9,"ms":30000,"until":0,"ramp":false}
+    ]}})"));
+  auto save = [&]() { return p.change(d.as<JsonVariantConst>()); };
+  JsonObject s = d["p"]["steps"][0];
+  assert(!save());  // no opt-in
+  s["extended"] = false; assert(!save());
+  s["extended"] = 1; assert(!save());
+  s["extended"] = "true"; assert(!save());
+  s["extended"] = true;
+  s["mode"] = "sensor"; assert(!save());
+  s["bar"] = false; assert(!save());
+  s["mode"] = "trial"; assert(!save());
+  s["bar"] = true;
+  s["value"] = 9.1; assert(!save());
+  s["value"] = 9;
+  assert(save() && p.byId(4)->steps[0].extended);
+  DynamicJsonDocument doc(Plans::JsonCapacity);
+  p.write(doc);
+  assert(doc["profiles"][4]["steps"][0]["extended"] == true);
+  assert(!doc["profiles"][0]["steps"][0].containsKey("extended"));
+  std::string out;
+  serializeJson(doc, out);
+  Plans loaded{};
+  assert(!deserializeJson(doc, out) && loaded.read(doc.as<JsonVariantConst>()));
+  const Profile* profile = loaded.byId(4);
+  assert(profile && profile->steps[0].extended && profile->steps[0].target == 9);
+  auto canStart = [&]() { return loaded.startAllowed(*profile, d.as<JsonVariantConst>()); };
+  assert(!canStart());
+  d["trialAck"] = true;
+  assert(canStart());
+  loaded.trial = {};
+  assert(!canStart());
+  // Reusing the slot for an older recipe must clear the previous flag.
+  doc["profiles"][4]["steps"][0].remove("extended");
+  assert(loaded.read(doc.as<JsonVariantConst>()));
+  assert(!profile->steps[0].extended && !canStart());
+}
+
 static void fullPlans() {
   Plans p = configured(), loaded{};
   p.count = MaxProfiles;
@@ -169,7 +212,7 @@ static void fullPlans() {
     snprintf(v.name, sizeof v.name, "%064d", i);
     for (int k = 0; k < MaxStages; ++k) {
       auto& s = v.steps[k];
-      s = Stage{"pre", true, false, 2, 1000, 0, 0, Basis::Dynamic};
+      s = Stage{"brew", true, false, 9, 1000, 0, 0, Basis::Dynamic, true};
       snprintf(s.name, sizeof s.name, "%048d", i * MaxStages + k);
     }
   }
@@ -180,6 +223,7 @@ static void fullPlans() {
   serializeJson(d, out);
   assert(!deserializeJson(d, out) && loaded.read(d.as<JsonVariantConst>()));
   assert(loaded.count == MaxProfiles && loaded.byId(7) && loaded.byId(8) && loaded.byId(9));
+  assert(loaded.byId(7)->steps[7].extended && loaded.allowed(*loaded.byId(7)));
   d.clear();
   loaded.writeResponse(d);
   assert(!d.overflowed() && d["profiles"].size() == MaxProfiles);
@@ -239,6 +283,7 @@ static void startsAndStops() {
 int main() {
   persistence();
   sharedTrial();
+  extendedTrial();
   fullPlans();
   startsAndStops();
   puts("Provisional model, built-in recipe, acknowledgements and stop guards OK");
