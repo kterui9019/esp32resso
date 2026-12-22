@@ -13,6 +13,11 @@ bool updating() { return firmware.active() || firmware.pending(); }
 bool maintenanceBusy() {
   return updating() || home::changing || pump.running() || shot.active || logbook.held();
 }
+// A public build generates a different bootstrap password on every boot.
+// Keep the recovery AP reachable even on devices configured only for OTA.
+bool ensureRecoveryKey() {
+  return mounted && (recoveryKeySaved || saveSettings(zero,password));
+}
 bool authorized(Request* r) {
   Lock lock;
   return home::apClient(r) || (home::onLan(r) && home::loggedIn(r));
@@ -31,8 +36,8 @@ void sendCode(Request* r) {
   doc["code"]=home::config.code;
   jsonPrivate(r,doc);
 }
-void pairingPage(Request* r, int status) {
-  auto* out=r->beginResponse(status,"text/html; charset=utf-8",
+void pairingPage(Request* r) {
+  auto* out=r->beginResponse(200,"text/html; charset=utf-8",
                             (const uint8_t*)home::LOGIN,sizeof(home::LOGIN)-1);
   out->addHeader("Cache-Control","no-store");
   out->addHeader("X-Frame-Options","DENY");
@@ -44,7 +49,11 @@ void homeRoutes() {
   server.on("/pair",HTTP_POST,[](Request* r){
     Lock lock;
     if (!home::origin(r) || !home::onLan(r) || !r->hasParam("code",true)) return r->send(403);
-    if (r->getParam("code",true)->value()!=home::config.code) return pairingPage(r,403);
+    if (r->getParam("code",true)->value()!=home::config.code)
+      return r->send(403,"text/html; charset=utf-8",
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<p>接続コードが一致しません。本体の Wi-Fi「espresso」に直接接続して最新のコードを確認してください。</p>"
+        "<a href='/'>もう一度入力する</a>");
     auto* out=r->beginResponse(303);
     out->addHeader("Location","/");
     out->addHeader("Set-Cookie","espresso_lan="+home::config.code+
@@ -88,8 +97,7 @@ void homeRoutes() {
       Lock lock;
       if (!mounted || maintenanceBusy()) return r->send(409);
       // Keep the recovery network usable across reboots, including first setup.
-      if ((!SPIFFS.exists("/settings") && !saveSettings(zero,password)) ||
-          !home::store(next)) return r->send(500);
+      if (!ensureRecoveryKey() || !home::store(next)) return r->send(500);
       token=esp_random();
       if (forget) r->send(204);
       else sendCode(r);
@@ -111,8 +119,12 @@ bool idleForUpdate(uint32_t now) {
 }
 bool uploadSafe() {
   dimmer::Status z;
+  // Flash erases may briefly stall sampling. Reject invalid measurements
+  // immediately, and never commit with a stalled sensor task.
+  const auto now=millis();
   return !pump.running() && !shot.active && !logbook.held() && !dimmer::hz(&z) &&
-         z.raw==uploadEdges && !firmware.expired(millis());
+         z.raw==uploadEdges && !firmware.expired(now) && now-lastMs<1500 &&
+         isfinite(raw) && isfinite(pressure) && raw<StartPressureLimitBar && pressure<StartPressureLimitBar;
 }
 void cancelUpload() {
   firmware.abort();
@@ -141,10 +153,18 @@ void otaBody(Request* r,uint8_t* data,size_t len,size_t index,size_t total) {
 void otaDone(Request* r) {
   bool allowed=updateRequest(r);
   Lock lock;
-  if (uploadOwner!=r) return r->send(!allowed?403:maintenanceBusy()||!idleForUpdate(millis())?409:422);
+  if (uploadOwner!=r) return r->send(!allowed?403:!idleForUpdate(millis())?409:422);
   if (!allowed || !uploadSafe()) {
     cancelUpload();
     return r->send(allowed?409:403);
+  }
+  if (!ensureRecoveryKey()) {
+    cancelUpload();
+    return r->send(503);
+  }
+  if (!uploadSafe()) {
+    cancelUpload();
+    return r->send(409);
   }
   uploadOwner=nullptr;
   if (!firmware.finish()) return r->send(422);

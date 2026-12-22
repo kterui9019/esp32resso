@@ -27,7 +27,7 @@ struct Config {
 // Isolate the new secrets from the existing pressure zero/AP settings file.
 // Wi-Fi SDK persistence stays off, including on failed attempts.
 static Config config;
-static bool changing=false, mdns=false;
+static bool changing=false, mdns=false, apReady=false;
 static uint32_t changedAt=0, attemptedAt=0;
 static bool read(const char* path, Config& out) {
   File f=SPIFFS.open(path,"r");
@@ -77,7 +77,8 @@ static void begin(bool mounted, const String& password) {
   }
   WiFi.persistent(false);
   WiFi.mode(config.valid()?WIFI_AP_STA:WIFI_AP);
-  WiFi.softAP("espresso",password.c_str());
+  apReady=WiFi.softAP("espresso",password.c_str());
+  if (!apReady) WiFi.softAPdisconnect(true);
   if (config.valid()) join();
 }
 static bool connected() {
@@ -87,6 +88,7 @@ static bool connected() {
 // Run in the main loop while idle. Switching the station can also move
 // the AP to a different radio channel. Keep the AP for recovery.
 static void service(uint32_t now) {
+  static uint32_t lastDiscovery=0;
   if (changing) {
     if (now-changedAt<2500) return;
     if (mdns) { MDNS.end(); mdns=false; }
@@ -95,15 +97,19 @@ static void service(uint32_t now) {
     if (config.valid()) join();
     changing=false;
   } else if (connected()) {
-    if (!mdns && MDNS.begin("espresso")) {
-      mdns=true;
-      MDNS.addService("http","tcp",80);
+    if (!mdns && (!lastDiscovery || now-lastDiscovery>=10000)) {
+      lastDiscovery=now;
+      if (MDNS.begin("espresso")) {
+        mdns=true;
+        MDNS.addService("http","tcp",80);
+      }
     }
   } else if (config.valid() && now-attemptedAt>=30000) {
     join();
   }
 }
 static bool apClient(AsyncWebServerRequest* r) {
+  if (!apReady) return false;
   const auto here=r->client()->localIP(), peer=r->client()->remoteIP();
   if (!accessPolicy::host(true,r->host().c_str(),here.toString().c_str()) ||
       here!=WiFi.softAPIP() || peer[0]!=192 || peer[1]!=168 || peer[2]!=4) return false;

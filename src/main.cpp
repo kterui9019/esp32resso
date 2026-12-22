@@ -31,7 +31,7 @@ struct Lock {
 
 Pressure filter;
 Shot shot;
-bool mounted, planError = false;
+bool mounted, planError = false, recoveryKeySaved = false;
 float zero = 0.5f;
 #include "wifi_local.h"
 static_assert(sizeof(ESPRESSO_AP_PASSWORD) >= 9 && sizeof(ESPRESSO_AP_PASSWORD) <= 64,
@@ -63,6 +63,7 @@ bool saveSettings(float offset, const String& key) {
   SPIFFS.remove("/backup");
   zero = offset;
   password = key;
+  recoveryKeySaved = true;
   return true;
 }
 
@@ -109,7 +110,10 @@ void loadStorage() {
     if (!deserializeJson(doc, f)) {
       String key = doc["password"] | "";
       float v = doc["zero"] | 0.5f;
-      if (validPassword(key)) password = key;
+      if (validPassword(key)) {
+        password = key;
+        recoveryKeySaved = true;
+      }
       if (v >= .38f && v <= .62f) zero = v;
     }
   }
@@ -487,7 +491,7 @@ void routes() {
   server.on("/", HTTP_GET, [](Request* r) {
     if (!authorized(r)) {
       Lock lock;
-      if (home::onLan(r)) return pairingPage(r,200);
+      if (home::onLan(r)) return pairingPage(r);
       return r->send(403);
     }
     auto response =
