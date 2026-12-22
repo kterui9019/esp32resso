@@ -95,11 +95,33 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 #calRefresh{white-space:nowrap}#saveHydro{background:var(--orange);color:#24170b}
 #hydro .grid button,#hydro .row button{font-size:14px;padding:8px}
 #curve{height:175px}#modelInfo,#fitNotice,#hydroMsg{color:#ffca89}
+#trialPanel{border:1px solid #465461;padding:12px;margin:12px 0;border-radius:12px;background:#13191f}
+#trialPanel h3{margin:0 0 6px;font-size:15px}#trialPanel input{padding:0;min-height:32px;margin:2px auto}
+#trialPanel output{float:right;color:var(--light);font-weight:650}
+#trialPanel .grid div{font-size:12px;color:var(--muted)}
+#trialPanel .grid b{display:block;color:var(--light);font-size:18px}
+#trialPanel .key{gap:8px}#trialReadout{min-height:2.8em}
+#trialImpact{padding:9px 10px;border-radius:8px;background:#222d34;color:#e4f3ff}
 #fitRows p{border-top:1px solid var(--line);padding-top:7px}
 #fitRows b{display:inline-block;min-width:2em}#fitRows small{display:block;margin-top:2px}
 .violet{color:#c4a4ff}#estimates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:0 0 10px;text-align:center}
 #estimates small{font-size:11px}#estimates b{display:block;font-weight:580;font-size:14px}
-#calWarning{color:var(--orange);display:flex;align-items:center;gap:10px;margin-bottom:12px}#calAck{width:22px;flex:none;margin:0}
+#calWarning,#trialWarning{color:var(--orange);display:flex;align-items:center;gap:10px;margin-bottom:12px}
+#calAck,#trialAck{width:22px;flex:none;margin:0}
+#trialSaved,#trialOffer{border-left:3px solid var(--orange);padding:3px 12px 10px;margin:12px 0;background:#222a30}
+#saveTrial,#openTrial{color:#b5edff;background:#1a3344;border-color:#345168}
+#saveTrial{width:100%}
+#network h3{font-size:15px;margin:20px 0 7px;color:var(--blue)}
+#network .grid button,#network .row button{padding:8px;font-size:14px}
+#network a{display:inline-block;color:var(--blue);max-width:100%;overflow-wrap:anywhere}
+#netCode{font:14px monospace;user-select:all}
+#netStatus{white-space:pre-line}
+#netRefresh{flex:none}
+#updateAckLabel{display:flex;align-items:center;gap:9px;color:var(--orange);margin:10px 0}
+#updateAck{flex:none;width:22px;margin:0}
+#updateStart,#updateProgress,#homeJoin{width:100%}
+#updateStart:enabled,#homeJoin:enabled{background:var(--orange);color:#24170b}
+#updateProgress{accent-color:var(--green)}
 </style>
 <main>
 <div style="font-size:12px;color:#ffca89;text-align:center;padding-top:7px">オフラインデモ　履歴・計測値はシミュレーションです</div><header><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 13h17v4a8.5 8.5 0 0 1-17 0zM20 14h2a3.5 3.5 0 0 1 0 7h-2M7 9l3-5 3 5 3-6"/></svg><strong>ECP3220J</strong><small>DOT v4.0</small><span id="state">接続中…</span><small id="sync">Z-C —</small></header>
@@ -128,6 +150,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <small>カップ g/s<b id="cupFlow" class="blue">—</b></small>
 </div>
 <label id="calWarning" hidden><input type="checkbox" id="calAck">空流し専用 · 56秒、最後は出力100%。ホルダーを外し、給水・受け容器・スケールを確認しました。</label>
+<label id="trialWarning" hidden><input type="checkbox" id="trialAck"><span id="trialConsent"></span></label>
 <div class="deck">
 <div class="graph">
 <div class="graphHead"><div class="stat"><h2 id="stage">待機中</h2></div><small id="scopeLabel">直近 60 秒</small></div>
@@ -173,14 +196,43 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <details id="hydro"><summary>バルブ校正・パック圧 <small id="hydroState">未校正</small></summary>
 <fieldset id="hydroFields" disabled>
 <p>補正は「パック圧」を選んだ工程だけに適用します。開始条件・圧力による工程終了・過圧停止はすべて上流の実測値で判定します。</p>
+<div id="trialSaved" hidden>
+<p id="trialState" class="gold"></p>
+<div class="grid"><button id="openTrial">蒸らしを選択</button><button id="clearTrial">暫定値を解除</button></div>
+</div>
+<p id="trialMsg" role="status" class="gold"></p>
 <label>固定補正（bar）<input type="number" min="0.1" max="10" step="any" id="fixed" placeholder="未設定"></label>
 <p>固定補正だけなら、この値だけ入力して保存できます。空欄で無効になります。</p>
 <h3>1　空流しの記録</h3>
 <p>「抽出」画面で「バルブ校正」を選べます。ポルタフィルターなしで、実測目標 4〜6.5 bar の6段階と出力100%を各8秒。</p>
 <p>水タンクの水量と取り付けを確認してください。校正後はこの画面で完了した専用記録を選びます。</p>
 <div class="row"><select aria-label="解析するショット" id="calShot"></select><button id="calRefresh">更新</button></div>
+<label>最大出力の履歴（空流しのみ・任意）<select id="calMaxShot"><option value="">同じ履歴を使う</option></select></label>
+<p>最大出力だけ別の履歴を使う場合は、バルブ・ポンプ・センサーと設定が同じ記録を選びます。低・中流量の2点は上の履歴から取得します。</p>
 <div class="grid"><button id="fitValve">空流しを解析</button><button id="fitLoad">負荷を解析</button></div>
 <p id="fitNotice" role="status"></p>
+<div id="trialOffer" hidden>
+<p id="trialCandidate" class="gold"></p>
+<p>戻り水の量は未確認です。カップの流量をそのまま使います。比較用のスライダーは保存値に影響しません。</p>
+<button id="saveTrial">2 bar 蒸らし用に暫定保存</button>
+</div>
+<div id="trialPanel" hidden>
+<h3>固定と動的の比較　<span class="gold">試算のみ</span></h3>
+<p id="trialSource"></p>
+<div class="grid"><div>負荷時の平均圧<b id="trialPressure"></b></div><div>カップ流量<b id="trialFlow"></b></div></div>
+<p id="trialSpread"></p>
+<label>比較する履歴（同じ機材・設定）<select id="trialShot"></select></label>
+<div class="key"><span class="blue dash" id="trialFixed">固定</span><span class="mint">動的</span>推定圧 bar</div>
+<canvas id="trialPlot" aria-label="固定補正と動的補正で推定したバルブ下流の圧力"></canvas>
+<label>記録時刻 <output id="trialTime" for="trialCursor"></output><input id="trialCursor" type="range" min="0" max="0" step="1" value="0"></label>
+<p id="trialReadout"></p>
+<small>同じ上流圧と出力履歴から再計算。別の制御で抽出した結果や、粉にかかった実測圧ではありません。推定できない区間は空白です。</small>
+<h3 style="margin-top:16px">2 bar 蒸らしへの影響</h3>
+<label>想定する出力指令 <output id="trialDutyValue" for="trialDuty"></output><input id="trialDuty" type="range" min="1" max="100" value="60"></label>
+<label>負荷測定時の戻り流 <output id="trialRate" for="trialReturn"></output><input id="trialReturn" type="range" min="0" max="2" step="0.1" value="1"></label>
+<p id="trialImpact"></p>
+<small>負荷測定のときだけ戻り水があると仮定した定常計算です。実機の誤差の上限は分かりません。スライダーは比較専用です。</small>
+</div>
 <div id="fitRows"></div>
 <canvas id="curve" hidden aria-label="流量と圧力損失の推定曲線"></canvas>
 <p id="equation"></p>
@@ -189,11 +241,12 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <div id="valveData" class="grid"></div>
 </details>
 <h3>2　負荷時の独立した測定</h3>
+<p>圧力の揺れで通常判定を通らない場合、最後の8秒間の平均圧と流量が安定していれば試算を表示します。同じ画面で空流しを解析済みなら、完了した負荷記録から専用レシピの暫定値を別に保存できます。</p>
 <p>空流しとは別に、一定の負荷で出力100%が4秒以上安定した記録を上で選び「負荷を解析」。既知の測定値も入力できます。通常の粉を使ったショット、閉塞・バイパスがある条件は不適切です。測定できない場合は空欄のまま固定補正を使えます。</p>
 <div id="loadData" class="grid"></div>
 <p id="modelInfo"></p>
-<p>スプリング・ポンプ・センサーの変更後は補正を解除して再校正してください。推定値には開弁時や流量変化時に誤差があります。</p>
-<div class="row"><button id="saveHydro">補正値を保存</button><button id="clearHydro">補正を解除</button></div>
+<p>スプリング・ポンプ・センサーの変更後は通常補正と暫定値の両方を解除して再校正してください。推定値には開弁時や流量変化時に誤差があります。</p>
+<div class="row"><button id="saveHydro">補正値を保存</button><button id="clearHydro">通常補正を解除</button></div>
 <p id="hydroMsg" role="status"></p>
 </fieldset></details>
 <details id="pressureDiag"><summary>圧力の確認 <small id="pBrief">接続待ち</small></summary>
@@ -215,10 +268,43 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <p>DOT を g 表示にして他のアプリから切断してください。重量停止は、カップを載せて風袋引き後に使用します。</p>
 <div class="row"><small>無負荷・残圧なしで実行</small><button id="zero">ゼロ点校正</button></div>
 <p id="notice" role="status"></p></fieldset></details>
-<details><summary>Wi-Fi 設定</summary>
+<details id="network"><summary>Wi-Fi とファームウェア更新</summary>
+<div class="row"><p id="netStatus" role="status">接続先を確認しています</p><button id="netRefresh">再確認</button></div>
+<div id="netLinks" hidden><p>スマホを自宅 Wi-Fi に接続して開いてください。名前で開けないときは IP アドレスを使えます。</p>
+<a id="netHost" href="http://espresso.local/" rel="noreferrer">espresso.local</a>
+<a id="netAddress" rel="noreferrer"></a></div>
+<p id="netHelp" hidden>Wi-Fi の変更や接続コードの確認は、本体の Wi-Fi「espresso」に接続し 192.168.4.1 を開いてください。</p>
+<div id="apControls" hidden>
+<fieldset id="apJoin" disabled>
+<h3>自宅 Wi-Fi に接続</h3>
+<p>2.4 GHz の WPA2 に対応。通信は HTTP です。信頼できるネットワークでのみ使い、外部には公開しないでください。</p>
+<form id="join" autocomplete="off">
+<label>ネットワーク名（SSID、32 バイトまで）<input id="homeSsid" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
+<label>自宅 Wi-Fi のパスワード<input id="homeKey" type="password" required minlength="8" maxlength="63" autocomplete="new-password" placeholder="半角英数字・記号 8〜63 文字"></label>
+<button id="homeJoin">保存して接続</button></form>
+<p>本体の Wi-Fi「espresso」は接続先を変更したあとも使えます。</p>
+<div id="netManage" class="grid" hidden><button id="showCode">接続コードを表示</button><button id="netForget">自宅設定を削除</button></div>
+</fieldset>
+<div id="pairBox" hidden>
+<p class="gold">自宅 Wi-Fi で初めて開くときの接続コードです。切り替える前にコピーし、他人と共有しないでください。</p>
+<input id="netCode" readonly aria-label="接続コード" autocomplete="off">
+<div class="grid"><button id="copyCode">コードをコピー</button><button id="hideCode">隠す</button></div></div>
+<p id="netMsg" class="gold" role="status"></p>
+<fieldset id="apPassword" disabled>
+<h3>本体の Wi-Fi「espresso」</h3>
 <form id="form"><p>espresso の新しいパスワードは次回起動時から有効です。</p>
-<label>半角英数字・記号 8〜63文字<input id="key" type="password" required minlength="8" maxlength="63" pattern="[ -~]{8,63}"></label>
-<button>保存</button></form></details>
+<label>半角英数字・記号 8〜63文字<input id="key" type="password" required minlength="8" maxlength="63" autocomplete="new-password" pattern="[ -~]{8,63}"></label>
+<button>保存</button></form></fieldset></div>
+<h3>ファームウェア更新（OTA）</h3>
+<p id="buildInfo"></p>
+<p>リリースから「-OTA.bin」で終わるファイルを取得してください。「-0x0.bin」は USB 書き込み専用です。</p>
+<a href="https://github.com/kterui9019/esp32resso/releases/latest" target="_blank" rel="noopener noreferrer">最新リリースを開く ↗</a>
+<fieldset id="updateFields" disabled>
+<label>更新ファイル<input id="updateFile" type="file" accept=".bin"></label>
+<label id="updateAckLabel"><input id="updateAck" type="checkbox">マシンの AC プラグを抜きました。再起動が終わるまで ESP32 の USB 給電を維持します。</label>
+<button id="updateStart" disabled>更新して再起動</button></fieldset>
+<progress id="updateProgress" aria-label="送信の進み具合" value="0" max="100" hidden></progress>
+<p id="updateWhy"></p><p id="updateMsg" role="status" class="gold"></p></details>
 </div>
 <footer>
 <p id="status" role="alert"></p><p id="reason" role="status"></p>
@@ -239,8 +325,16 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
   const hydraulics={fixed:0,p1:0,q1:0,p2:0,q2:0,pMax:0,qMax:0,u1:0,u2:0,pLoad:0,qLoad:0}
   const calibrationProfile={name:'バルブ校正',calibration:true,
     steps:Array.from({length:7},(_,i)=>({...phase(i===6?'最大出力':'測定 '+(i+1),i===6?100:4+i*.5,8),bar:i<6}))}
-  const profileAt=i=>i===8?calibrationProfile:profiles[i]
+  const trialProfile={name:'暫定 2 bar 蒸らし',steps:[
+    {...phase('蒸らし',2,8),mode:'dynamic'},{...phase('休止',0,5),bar:false},phase('抽出',9,30,false,35)
+  ]}
   const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile}
+  const profileAt=i=>i===9?plans.trialProfile:i===8?calibrationProfile:profiles[i]
+  function validTrial({source,maxSource,loadSource,hydraulics:h}={}){
+    return [source,maxSource,loadSource].every(id=>Number.isInteger(id)&&id>0&&id<=0xffffffff)&&
+      source!==loadSource&&maxSource!==loadSource&&previewHydraulics(h)&&
+      !('fixed' in h)&&h.pMax+2<=h.pLoad
+  }
   // Synthetic plateaus [bar, command %, g/s]. No parameters are pre-applied.
   const valve=[[4,23,0],[4.5,31,.4],[5,42,1.2],[5.5,52,2],[6,65,2.8],[6.5,81,3.6],[6.8,100,4.2]]
   function sampleAt(ms,steps) {
@@ -253,9 +347,11 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
     const samples=Array.from({length:steps.length*160+1},(_,i)=>sampleAt(i*50,steps))
     return {name,calibration,samples,count:samples.length,stop:'done',partial:false,demo:true,final_g:samples.at(-1)[3]}
   }
-  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]])}
+  const ripple=example('模擬負荷・脈動',[[11.5,100,2.1],[11.5,100,2.1]])
+  for(const row of ripple.samples)row[1]+=.38*Math.sin(row[0]*2*Math.PI/1000)
+  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]]),3:ripple}
   const now=()=>Math.round(performance.now())
-  let n=0,saved=2,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
+  let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
   let phaseStart=0,from=0,previousPower=0,estimates=false
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
@@ -277,6 +373,15 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
         else if(x.op==='erase')profiles.splice(x.i,1)
         else if(x.op==='gains')for(const k of ['kp','ki','drip'])plans[k]=x[k]
         else if(x.op==='hydraulics')plans.hydraulics={...hydraulics,...x.hydraulics}
+        else if(x.op==='saveTrial'){
+          if(x.v!==4||x.trialAck!==true||!x.trial||!validTrial(x.trial))return reply(undefined,422)
+          plans.trial=x.trial
+          plans.trialProfile=trialProfile
+        }
+        else if(x.op==='clearTrial'&&x.v===4){
+          delete plans.trial
+          delete plans.trialProfile
+        }
         else return reply(undefined,422)
         plans.rev++
         return reply(undefined,204)
@@ -295,8 +400,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
   }
   function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=now();code=reason}
   // The simulated flow is a visual stand-in, not a prediction for a physical machine.
-  function estimate(mode,value,ms){
-    const h=plans.hydraulics
+  function estimate(mode,value,ms,h=plans.hydraulics){
     if(mode==='dynamic'&&!(h.pLoad>=h.pMax+1&&h.qLoad>0&&h.qLoad<h.qMax&&value+h.pMax<=h.pLoad))return null
     const flow=mode==='dynamic'?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
     const drop=mode==='dynamic'?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
@@ -314,6 +418,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
           const dt=(t-start-elapsed)/1000
           elapsed=t-start
           if(plan){
+            const h=profileId===9?plans.trial.hydraulics:plans.hydraulics
             let ms=elapsed-phaseStart,s=plan.steps[phaseId]
             if(ms>=s.ms||(s.until&&p>=s.until)){
               if(s.weight||(s.until&&p<s.until))halt('threshold')
@@ -322,7 +427,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
                 phaseStart=elapsed
                 ms=0
                 s=plan.steps[++phaseId]
-                const drop=estimate(s.mode,0,0)?.drop||0
+                const drop=estimate(s.mode,0,0,h)?.drop||0
                 from=!s.bar?previousPower:Math.max(0,p-(s.mode==='fixed'||s.mode==='dynamic'?drop:0))
               }
             }
@@ -331,7 +436,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
             target=s.bar?v:null
             if(s.mode==='fixed'||s.mode==='dynamic'){
               pressureMode=s.mode
-              const model=estimate(s.mode,v,ms)
+              const model=estimate(s.mode,v,ms,h)
               if(!model)return halt('model')
               ;({target,puckTarget,drop,flow}=model)
             }
@@ -373,6 +478,8 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
       const d=JSON.parse(data)
       if(d.cmd==='tare')g=0
       if(d.cmd==='start'){
+        if(!Number.isInteger(d.index)||start!==null||stopAt!==null)return
+        if(d.index===9&&(d.v!==4||d.rev!==plans.rev||d.trialAck!==true||!plans.trial||Math.abs(g)>.3))return
         if(d.index===8&&(!d.calAck||Math.abs(g)>.3))return
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=0
@@ -391,8 +498,9 @@ const $=id=>document.getElementById(id)
 let points=[],stored=[],lastId,selected,lastUpdate=0
 let screen='brew',preview=true,trace=[],holdUntil=0,phaseKey='',plotStamp=0
 function go(name){
-  if(name!=='brew')$('calAck').checked=false
-  if(name==='recipes'&&screen!==name&&!dirty&&current()&&!current().calibration&&$('editPick').value!==$('mode').value){
+  if(name!=='settings')$('network').open=false
+  if(name!=='brew')$('trialAck').checked=$('calAck').checked=false
+  if(name==='recipes'&&screen!==name&&!dirty&&cfg?.profiles[+$('mode').value]&&$('editPick').value!==$('mode').value){
     $('editPick').value=$('mode').value;edit()
   }
   screen=name
@@ -478,7 +586,7 @@ function redraw(){
  }else if(screen==='history'&&stored.length)draw('plot',stored,0,stored.at(-1)[0]||1)
 }
 let masses=[]
-window.onresize=()=>{redraw();if($('hydro').open)showModel()}
+window.onresize=()=>{redraw();if($('hydro').open){showModel();trial.draw()}}
 async function api(path,options={}){
   const response=await fetch(path,{cache:'no-store',...options})
   if(response.status===422)throw Error('校正値・補正後の上限と、圧力 0.1〜13 bar、出力 0〜100%、重量 1〜500 g、滴下補正 0〜10 g と各入力値を確認してください。')
@@ -594,13 +702,6 @@ $('zero').onclick=async()=>{
   try{await api('/zero',{method:'POST'});$('notice').textContent='ゼロ点を保存しました'}
   catch(e){$('notice').textContent='校正できません。無負荷でセンサーの接続と出力を確認してください。'}
 }
-$('form').onsubmit=async e=>{
-  e.preventDefault()
-  try{
-    await api('/password',{method:'POST',body:new URLSearchParams({key:$('key').value})})
-    $('key').value='';alert('保存しました。次の起動から有効です。')
-  }catch(e){alert(e.message)}
-}
 let cfg,ws,me=0,frame,requested=0
 const reasons={dry:'通水を確認できず最大出力の前に停止',model:'補正値または上限を確認してください',calibration:'校正の圧力・重量上限で停止',partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'ゼロクロス異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止',
   scaleLost:'DOT 切断で停止',scaleUnit:'DOT の g 表示を確認できず停止',
@@ -627,6 +728,199 @@ $('diagnose').ontoggle=()=>{if($('diagnose').open)diagnose()}
 $('refreshDot').onclick=diagnose
 $('useGram').onclick=()=>send('grams')
 const fresh=()=>frame&&ws?.readyState===1&&Date.now()-lastUpdate<800
+const networkEnabled=false
+let netInfo=null,netBusy=false,netPoll=0,netGeneration=0,uploading=false
+function netBlocked(){
+  if(!networkEnabled||!fresh())return '本体の接続待ち'
+  if(requested||frame.owner||frame.rec||frame.post||frame.held)return '抽出・履歴の保存が完了してから操作してください。'
+  if(uploading||(frame.updating??netInfo?.updating))return 'ファームウェア更新中'
+  if(!netInfo||netBusy)return '接続先を確認しています'
+  return ''
+}
+function updateBlocked(){
+  return netBlocked()||(frame.hz!==0||frame.otaQuiet!==true?'マシンの AC プラグを抜き、USB 給電だけで1秒以上待ってください。':
+    !Number.isFinite(frame.p)||!Number.isFinite(frame.instant)||frame.p>=1||frame.instant>=1?'圧力センサーと残圧を確認してください。':'')
+}
+function networkButtons(){
+  if(!$('network').open)return
+  // Changing radio channels may temporarily drop the AP. Keep copy/hide available.
+  $('apJoin').disabled=$('apPassword').disabled=!netInfo?.ap||!!netBlocked()
+  $('netRefresh').disabled=netBusy||uploading
+  const why=updateBlocked()
+  $('updateFields').disabled=!!why
+  if(why&&!netBusy&&!uploading)$('updateAck').checked=false
+  $('updateStart').disabled=!!why||!$('updateAck').checked||!$('updateFile').files.length
+  if($('updateWhy').textContent!==why)$('updateWhy').textContent=why
+}
+function hideCode(){
+  $('netCode').value=''
+  $('pairBox').hidden=true
+}
+function clearNetwork(){
+  clearTimeout(netPoll)
+  ++netGeneration
+  hideCode()
+  $('join').reset()
+  $('key').value=$('netMsg').textContent=''
+  $('updateAck').checked=false
+  if(!uploading)$('updateFile').value=''
+}
+async function readNetwork(retries=0){
+  if(!networkEnabled||netBusy||uploading||!$('network').open)return
+  clearTimeout(netPoll)
+  netBusy=true;networkButtons()
+  try{
+    const r=await fetch('/network',{cache:'no-store'})
+    if(!r.ok)throw Error()
+    netInfo=await r.json()
+    const {ap,connected,configured,ip,mdns,build}=netInfo
+    $('apControls').hidden=!ap
+    $('netHelp').hidden=ap
+    $('netManage').hidden=!configured
+    if(!ap||!configured)hideCode()
+    $('netStatus').textContent=(ap?'本体に直接接続':'自宅 Wi-Fi 経由')+'\n自宅 Wi-Fi　'+(connected?'接続済み':configured?'未接続':'未設定')
+    $('netLinks').hidden=!connected
+    $('netHost').hidden=!mdns
+    $('netAddress').hidden=!connected||!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)
+    if(!$('netAddress').hidden){
+      $('netAddress').href='http://'+ip+'/'
+      $('netAddress').textContent=ip
+    }
+    $('buildInfo').textContent='現在のビルド　'+build
+  }catch{
+    netInfo=null
+    $('netStatus').textContent='接続を確認し、画面を再読み込みしてログインし直してください。'
+  }finally{
+    netBusy=false;networkButtons()
+    if(retries>0&&$('network').open&&!netInfo?.connected)netPoll=setTimeout(()=>readNetwork(retries-1),3000)
+  }
+}
+$('network').ontoggle=()=>{
+  if($('network').open)readNetwork()
+  else clearNetwork()
+}
+addEventListener('pagehide',clearNetwork)
+$('netRefresh').onclick=()=>readNetwork()
+$('hideCode').onclick=hideCode
+$('copyCode').onclick=async()=>{
+  const value=$('netCode').value
+  if(!value)return
+  $('netCode').select()
+  try{
+    if(navigator.clipboard)await navigator.clipboard.writeText(value)
+    else if(!document.execCommand('copy'))throw Error()
+    $('netMsg').textContent='コードをコピーしました。'
+  }catch{$('netMsg').textContent='コードを長押ししてコピーしてください。'}
+}
+async function networkPost(path,params){
+  if(!netInfo?.ap||netBlocked())return
+  const generation=netGeneration,forget=!!params.forget
+  if(forget&&!confirm('自宅 Wi-Fi の設定と接続コードを本体から削除しますか？'))return
+  if(path==='/network'&&!forget&&netInfo.configured&&!confirm('自宅 Wi-Fi の設定を変更しますか？ 接続コードをもう一度確認してください。'))return
+  clearTimeout(netPoll);hideCode()
+  netBusy=true;networkButtons()
+  $('netMsg').textContent='処理中…'
+  try{
+    const response=await fetch(path,{method:'POST',body:new URLSearchParams(params),cache:'no-store'})
+    if(!response.ok)throw Error()
+    if(generation!==netGeneration)return
+    if(path==='/password')$('netMsg').textContent='本体のパスワードを保存しました。次回の起動から有効です。'
+    else if(forget)$('netMsg').textContent='自宅 Wi-Fi の設定を削除しました。'
+    else{
+      const {code}=await response.json()
+      if(generation!==netGeneration)return
+      if(!/^[a-f0-9]{32}$/i.test(code))throw Error()
+      $('netCode').value=code
+      $('pairBox').hidden=false
+      $('netMsg').textContent='自宅 Wi-Fi の接続状況は上の「再確認」で確認できます。'
+      $('pairBox').scrollIntoView({block:'center'})
+    }
+  }catch{
+    $('netMsg').textContent='操作を確認できません。「espresso」に接続して再確認してください。'
+  }finally{
+    $('join').reset();$('key').value=''
+    netBusy=false;networkButtons()
+    if(path==='/network')netPoll=setTimeout(()=>readNetwork(forget?0:6),1500)
+  }
+}
+$('form').onsubmit=e=>{e.preventDefault();networkPost('/password',{key:$('key').value})}
+$('showCode').onclick=()=>networkPost('/pairing',{})
+$('netForget').onclick=()=>networkPost('/network',{forget:'1'})
+$('join').onsubmit=e=>{
+  e.preventDefault()
+  const ssid=$('homeSsid').value,key=$('homeKey').value
+  if(!ssid||new TextEncoder().encode(ssid).length>32||!/^[ -~]{8,63}$/.test(key)){
+    $('netMsg').textContent='SSID は32バイト以内、パスワードは半角英数字・記号で8〜63文字です。'
+    return
+  }
+  networkPost('/network',{ssid,key})
+}
+$('updateFile').onchange=()=>{
+  $('updateAck').checked=false
+  $('updateMsg').textContent=''
+  $('updateProgress').hidden=true
+  networkButtons()
+}
+$('updateAck').onchange=networkButtons
+function upload(file){
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest()
+    xhr.open('POST','/ota')
+    xhr.setRequestHeader('Content-Type','application/octet-stream')
+    xhr.setRequestHeader('X-Espresso-Update','1')
+    xhr.timeout=180000
+    xhr.upload.onprogress=e=>{
+      if(!e.lengthComputable)return
+      const pc=Math.floor(e.loaded*100/e.total)
+      $('updateProgress').value=pc
+      $('updateMsg').textContent=pc===100?'本体で検証中…':'送信中　'+pc+' %'
+    }
+    xhr.onerror=xhr.onabort=xhr.ontimeout=()=>reject(Error('通信が途切れました。再接続後に本体のビルドを確認してください。'))
+    xhr.onload=()=>{
+      if(xhr.status===200)return resolve()
+      const why={403:'ログインと更新権限を確認してください。',409:'抽出や記録、AC 電源など、更新条件を確認してください。',422:'ファイルが無効です。公式リリースから再取得してください。',503:'本体が書き込めませんでした。'}
+      reject(Error(why[xhr.status]||'更新を確認できません。本体のビルドを確認してください。'))
+    }
+    xhr.send(file)
+  })
+}
+async function waitForRestart(tries=12){
+  if(!tries){
+    $('updateMsg').textContent='本体に再接続して画面を再読み込みし、設定でビルドを確認してください。'
+    return
+  }
+  try{
+    const r=await fetch('/network',{cache:'no-store'})
+    if(r.ok&&(await r.json()).updating)return setTimeout(()=>waitForRestart(tries-1),2500)
+    if(r.ok||r.status===401||r.status===403)return location.reload()
+  }catch{}
+  $('updateMsg').textContent='本体の再接続待ちです。接続後に画面が戻らない場合は再読み込みしてください。'
+  setTimeout(()=>waitForRestart(tries-1),3500)
+}
+$('updateStart').onclick=async()=>{
+  if($('updateStart').disabled||updateBlocked())return
+  const file=$('updateFile').files[0]
+  if(!file||!$('updateAck').checked)return
+  const msg=$('updateMsg')
+  try{
+    const header=await file.slice(0,52).arrayBuffer()
+    if(header.byteLength!==52||new TextDecoder().decode(header.slice(0,16))!=='ECP3220J-DOT-OTA'||
+       file.size<=52||file.size>0x330000+52||new DataView(header).getUint32(16,true)!==file.size-52)
+      throw Error('更新専用の -OTA.bin を選んでください。')
+    if(updateBlocked()||!$('updateAck').checked||$('updateFile').files[0]!==file)return
+    uploading=true;render()
+    msg.textContent='送信を開始します。画面を閉じないでください。'
+    $('updateProgress').hidden=false;$('updateProgress').value=0
+    await upload(file)
+    msg.textContent='書き込み完了。再起動後、設定でビルドを確認してください。'
+    setTimeout(waitForRestart,5000)
+  }catch(e){
+    uploading=false
+    $('updateAck').checked=false
+    $('updateProgress').hidden=true
+    msg.textContent=e.message;render()
+  }
+}
 // The analyzer is shared with host tests. Keep its source in scripts/valve-analysis.js.
 // BEGIN ANALYZER
 // Archive samples are [elapsed ms, upstream bar, output %, scale g].
@@ -694,7 +988,40 @@ function stableRipple(points, p, sd) {
   return count > 0 && Math.sqrt(squared / count) <= .16
 }
 
-function measurePlateau(points, allowRipple = false) {
+// Only for a separately supplied 100% stage. A near-20 Hz stream can have
+// an alternating component. Check both possible pair alignments against
+// the original pressure limits. Neither replaces the raw measurements.
+function alternatingPressure(points, p, sd) {
+  if (sd > .6 || Math.abs(rate(points,1)) > .1) return false
+  let turns = 0, previous = 0
+  for (let i = 0; i < points.length; i++) {
+    if (Math.abs(points[i][1]-p) > 1.25) return false
+    if (!i) continue
+    const ms = points[i][0]-points[i-1][0], delta = points[i][1]-points[i-1][1]
+    if (ms < 40 || ms > 60 || Math.abs(delta) > .9) return false
+    if (previous*delta < 0) turns++
+    previous = delta
+  }
+  if (turns < .9*(points.length-2)) return false
+  for (const offset of [0,1]) {
+    const pairs = []
+    for (let i = offset; i+1 < points.length; i+=2) {
+      const a = points[i], b = points[i+1]
+      pairs.push([(a[0]+b[0])/2,(a[1]+b[1])/2])
+    }
+    if (!steadyPressure(pairs,true).ok) return false
+  }
+  return true
+}
+
+function steadyPressure(points, allowRipple) {
+  const p = points.reduce((sum,s)=>sum+s[1],0) / points.length
+  const sd = Math.sqrt(points.reduce((sum,s)=>sum+(s[1]-p)**2,0) / points.length)
+  const pulsing = sd > .16 || points.some(s=>Math.abs(s[1]-p) > .45)
+  return {p,sd,pulsing,ok:!pulsing || (allowRipple && stableRipple(points,p,sd))}
+}
+
+function measurePlateau(points, allowRipple = false, pairedCap = false) {
   const n = points.length
   if (n < 28 || points[n-1][0] - points[0][0] < 4000)
     return emptyPlateau('安定区間が4秒未満です')
@@ -704,18 +1031,18 @@ function measurePlateau(points, allowRipple = false) {
 
   // Use elapsed times rather than assuming periodic BLE weight updates.
   const mean = fn => points.reduce((sum, s) => sum + fn(s), 0) / n
-  const p = mean(s => s[1]), power = mean(s => s[2])
+  const {p,sd,pulsing,ok} = steadyPressure(points,allowRipple)
+  const power = mean(s => s[2])
   const t = mean(s => s[0]), g = mean(s => s[3])
   const dt = s => (s[0] - t) / 1000
   const q = rate(points,3)
   const rounded = x => Math.round(x * 10000) / 10000
-  const sd = Math.sqrt(mean(s => (s[1] - p) ** 2))
-  const pulsing = sd > .16 || points.some(s => Math.abs(s[1] - p) > .45)
+  const alternating = !ok && pairedCap && power === 100 && alternatingPressure(points,p,sd)
   const row = reason => ({p:rounded(p), q:rounded(q), power:rounded(power), reason,
-                          sd:rounded(sd), pulsing:!reason && pulsing})
+                          sd:rounded(sd), pulsing:!reason && pulsing, alternating})
   if (q < .1 || q > 15) return row('流量が不足または範囲外です')
-  if (pulsing && !(allowRipple && stableRipple(points,p,sd)))
-    return row('圧力が安定していません')
+  if (!ok && !alternating)
+    return {...row('圧力が安定していません'), issue:'pressure'}
   if (points.some(s => !s[2] || Math.abs(s[2] - power) > 12))
     return row('出力が安定していません')
   let lastChange = points[0][0]
@@ -748,7 +1075,7 @@ function fullOutputIssue(samples) {
   return ''
 }
 
-function analyzeValve(samples) {
+function calibrationRows(samples, paired = false) {
   const rows = []
   const fail = reason => ({rows, valve:null, reason})
   const error = archiveIssue(samples)
@@ -759,7 +1086,7 @@ function analyzeValve(samples) {
   for (let i = 0; i < 7; i++) {
     const start = i * 8000
     const window = samples.filter(s => s[0] >= start + 3500 && s[0] <= start + 7800)
-    const row = measurePlateau(window, true)
+    const row = measurePlateau(window, true, paired && i === 6)
     if (!row.reason) {
       if (row.p > 10) row.reason = '圧力が校正範囲外です'
       else if (i === 6 && row.power !== 100) row.reason = '100%出力の記録が必要です'
@@ -768,12 +1095,24 @@ function analyzeValve(samples) {
     }
     rows.push(row)
   }
-  const cap = rows[6]
+  return {rows,reason:''}
+}
+
+function analyzeValve(samples) {
+  const report = calibrationRows(samples)
+  if (report.reason) return report
+  const {rows} = report
   const issue = fullOutputIssue(samples)
   if (issue) {
-    cap.reason = issue
-    return fail(issue)
+    rows[6].reason = issue
+    return {rows, valve:null, reason:issue}
   }
+  return selectValve(rows)
+}
+
+function selectValve(rows, witnesses = null) {
+  const fail = reason => ({rows, valve:null, reason})
+  const cap = rows[6]
   if (cap.reason) return fail('最大出力の測定で'+cap.reason)
   const valid = rows.slice(0, 6).filter(r => !r.reason)
   if (valid.length < 2) return fail('安定して通水した工程が2点以上必要です')
@@ -784,13 +1123,22 @@ function analyzeValve(samples) {
         a.power <= 0 || b.power <= a.power || b.power >= 100) continue
     const slope = dp / dq, intercept = a.p - slope * a.q
     if (slope < .05 || slope > 3 || intercept < 1 || intercept > 8) continue
+    if (witnesses) {
+      // Require a second observation near the middle point and a consistent
+      // upper end of the fitted line, not just two independently valid runs.
+      const error = r => Math.abs(r.p - (intercept + slope*r.q))
+      if (error(cap) > .2 || !witnesses.some(r => !r.reason &&
+          Math.abs(r.q-b.q) <= .15*b.q && Math.abs(r.power-b.power) <= 8 &&
+          Math.abs(r.p-b.p) <= .2 && error(r) <= .2)) continue
+    }
     // Prefer a low and a mid-flow point, away from the noisy cracking region.
     const cost = Math.abs(a.q - 1) + Math.abs(b.q - 2.5)
     if (cost >= score) continue
     score = cost
     pair = [a,b]
   }
-  if (!pair) return fail('圧力・流量・出力の増加と測定間隔を確認してください')
+  if (!pair) return fail(witnesses ? '2件の中流量点と最大出力の整合性を確認できません' :
+    '圧力・流量・出力の増加と測定間隔を確認してください')
   const [a,b] = pair
   a.selected = b.selected = cap.selected = true
   const valve = {p1:a.p, q1:a.q, u1:a.power, p2:b.p, q2:b.q, u2:b.power,
@@ -798,9 +1146,50 @@ function analyzeValve(samples) {
   return {rows, valve, reason:''}
 }
 
+// The first run supplies BOTH valve points. Its early full-output interval
+// is only a cross-check, never a substitute for the second run's cap.
+function analyzeValvePair(primary, maximum) {
+  const fail = reason => ({rows:[], valve:null, reason})
+  for (const run of [primary,maximum]) {
+    if (!run || run.calibration !== true || run.partial !== false || run.stop !== 'done' ||
+        run.estimates || !Array.isArray(run.samples) || run.count !== run.samples.length)
+      return fail('完了したバルブ校正の履歴を2件選択してください')
+  }
+  const base = calibrationRows(primary.samples)
+  if (base.reason) return base
+  const other = calibrationRows(maximum.samples,true)
+  if (other.reason) return other
+  if (JSON.stringify(primary.samples) === JSON.stringify(maximum.samples))
+    return fail('異なる2件の校正履歴が必要です')
+  const trouble = fullOutputIssue(maximum.samples)
+  if (trouble) return fail(trouble)
+  const cap = other.rows[6]
+  if (cap.reason) return fail('別履歴の最大出力の測定で'+cap.reason)
+  function interval(run,from,to,includeEnd=false) {
+    const z = run.samples.filter(s=>s[0]>=from && (includeEnd ? s[0]<=to : s[0]<to))
+    if (z.length < 2 || z[z.length-1][0]-z[0][0] < to-from-300 ||
+        z.some(([,p,u,g])=>u!==100 || !Number.isFinite(p) || p<0 || p>10 ||
+          !Number.isFinite(g) || g< -1 || g>3000)) return null
+    const q = rate(z,3)
+    const mean = k => z.reduce((sum,s)=>sum+s[k],0)/z.length
+    const t = mean(0), g = mean(3)
+    if (q < .1 || q > 15 || z.some((s,i)=>i && s[3]<z[i-1][3]-.3) ||
+        Math.sqrt(z.reduce((sum,s)=>sum+(s[3]-g-q*(s[0]-t)/1000)**2,0)/z.length) > .1+.15*q)
+      return null
+    return {p:mean(1),q}
+  }
+  const early = interval(primary,48500,52000)
+  const before = interval(maximum,48500,52000), after = interval(maximum,53000,55800,true)
+  const agrees = (a,b) => a && b && Math.abs(a.p-b.p) <= .2 && Math.abs(a.q-b.q) <= cap.q*.1
+  if (!agrees(before,after) || !agrees(before,cap) || !agrees(after,cap))
+    return fail('最大出力の前後で圧力または流量が変わっています')
+  if (!agrees(early,cap)) return fail('2件の最大出力時の圧力または流量が一致しません')
+  return selectValve([...base.rows.slice(0,6),cap],other.rows.slice(0,6))
+}
+
 // A separate loaded run is necessary. Never infer pump capacity under load
 // from the pressure steps of the free-flow calibration.
-function analyzeLoad(samples) {
+function fullLoadInterval(samples) {
   const error = archiveIssue(samples)
   if (error) return emptyPlateau(error)
   const full = samples.filter(s => s[2] === 100)
@@ -808,11 +1197,222 @@ function analyzeLoad(samples) {
   const start = full[0][0], end = full[full.length-1][0]
   if (samples.some(s => s[0] > start && s[0] < end && s[2] !== 100))
     return emptyPlateau('100%出力の区間を1つだけ含む記録を選択してください')
-  return measurePlateau(full.filter(s => s[0] >= end - 4150))
+  return {full,start,end}
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeLoad}
+function analyzeLoad(samples) {
+  const run = fullLoadInterval(samples)
+  if (run.reason) return run
+  return measurePlateau(run.full.filter(s => s[0] >= run.end - 4150))
+}
+
+// Provisional only. Stable cup flow cannot establish that the bypass is closed.
+// End at the last 100% sample even if a different window would fit better.
+function analyzeLoadTrial(samples) {
+  const run = fullLoadInterval(samples)
+  if (run.reason) return run
+  const {full,start,end} = run
+  if (end-start < 8000) return emptyPlateau('100%出力の記録が8秒未満です')
+  if (full.some(([,p,,g]) => !Number.isFinite(p) || p<0 || p>13 ||
+      !Number.isFinite(g) || g< -1 || g>3000))
+    return emptyPlateau('圧力または重量が欠損・範囲外です')
+  const tail = full.filter(s => s[0] >= end-8000)
+  const point = measurePlateau(tail,true)
+  if (point.reason) return point
+  const first = tail.filter(s => s[0] < end-4000)
+  const last = tail.filter(s => s[0] >= end-4000)
+  const pressure = rows => rows.reduce((sum,s) => sum+s[1],0)/rows.length
+  if (Math.abs(pressure(first)-pressure(last)) > .2 ||
+      Math.abs(rate(first,3)-rate(last,3)) > .1*point.q)
+    return emptyPlateau('前半と後半の4秒間で圧力または流量が変わっています')
+  return {...point,startMs:tail[0][0],endMs:end}
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad, analyzeLoadTrial}
+
+// History-only approximation of src/hydraulics.h. No live commands or writes.
+function previewHydraulics(h) {
+  if (!h) return null
+  const {p1,q1,u1,p2,q2,u2,pMax,qMax,pLoad,qLoad} = h
+  if (![p1,q1,u1,p2,q2,u2,pMax,qMax,pLoad,qLoad].every(Number.isFinite) ||
+      !(q1 >= .1 && q2 >= q1+.5 && qMax >= q2 && qMax <= 15 &&
+        p1 > 0 && p2 >= p1+.3 && pMax >= p2 && pMax <= 10 &&
+        u1 > 0 && u1 < u2 && u2 < 100 && pLoad >= pMax+1 && pLoad <= 13 &&
+        qLoad > 0 && qLoad < qMax)) return null
+  const slope = (p2-p1)/(q2-q1), intercept = p1-slope*q1
+  if (slope < .05 || slope > 3 || intercept < 1 || intercept > 8) return null
+  function capacity(p) {
+    const bounded = Math.min(pLoad,Math.max(p1,p))
+    return qLoad+(pLoad-bounded)*(qMax-qLoad)/(pLoad-pMax)
+  }
+  const r1 = q1/capacity(p1), r2 = q2/capacity(p2)
+  if (!(r1 > 0 && r1 < r2 && r2 <= 1)) return null
+  function flow(u,p) {
+    const fraction = u <= u1 ? u/u1*r1 :
+      u <= u2 ? r1+(u-u1)/(u2-u1)*(r2-r1) : r2+(u-u2)/(100-u2)*(1-r2)
+    return fraction*capacity(p)
+  }
+  return {flow,offset:q=>Math.min(pMax,intercept+slope*q)}
+}
+
+// Re-evaluate one recorded trajectory, not how a different controller would
+// change it. Column 1 is already the five-reading average rounded to 0.001 bar.
+// Column 2 holds the command AFTER update(), so filter using the previous row.
+function previewCompensation(h,samples) {
+  const model = previewHydraulics(h)
+  if (!model || !Number.isFinite(h.fixed) || h.fixed < .1 || h.fixed > 10 ||
+      !Array.isArray(samples) || !samples.length || samples.length > 2700) return []
+  const rows = []
+  let previous = 0, last = null, filtered = 0
+  for (const s of samples) {
+    if (!Array.isArray(s) || (s.length !== 4 && s.length !== 7)) return []
+    const [ms,p,u] = s
+    if (!Number.isSafeInteger(ms) || ms < 0 || (last !== null && ms <= last) ||
+        !Number.isInteger(u) || u < 0 || u > 100) return []
+    // Missing samples break the filter state. Never bridge the gap or invent
+    // pressure during the post-stop tail, even if residual pressure is high.
+    if (!Number.isFinite(p) || p < 0 || p >= 14 || (last !== null && ms-last >= 150)) {
+      if (u > 0) return []
+      filtered = 0
+    } else if (last !== null) {
+      const dt = (ms-last)/1000
+      filtered += (model.flow(previous,p)-filtered)*dt/(.3+dt)
+    }
+    const valid = previous > 0 && u > 0
+    const estimate = loss => valid && p > loss ? p-loss : null
+    rows.push([ms,estimate(h.fixed),estimate(model.offset(filtered))])
+    previous = u
+    last = ms
+  }
+  return rows
+}
+
+// Solve the nominal steady-state target at fixed command. Then suppose the
+// load measurement alone omitted returnRate g/s and re-evaluate the pressure
+// loss at that SAME upstream pressure. A scenario, not a bound on puck error.
+function previewTargets(h,target,power,returnRate) {
+  const model = previewHydraulics(h)
+  if (!model || ![target,power,returnRate].every(Number.isFinite) ||
+      target < .1 || target+h.pMax > h.pLoad ||
+      power < 1 || power > 100 || returnRate < 0) return null
+  const alt = previewHydraulics({...h,qLoad:h.qLoad+returnRate})
+  if (!alt) return null
+  // Offset decreases or stays constant with pressure, even for steep fits.
+  let lo = target, hi = target+h.pMax
+  for (let i=0; i<32; i++) {
+    const p = (lo+hi)/2
+    if (p < target+model.offset(model.flow(power,p))) lo = p
+    else hi = p
+  }
+  const upstream = (lo+hi)/2
+  const loss = m => m.offset(m.flow(power,upstream))
+  return {upstream,shift:Math.abs(loss(alt)-loss(model))}
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {previewCompensation,previewTargets}
+
+// Read-only view. Keep provisional values separate from the settings form.
+function createTrialPanel(fetchShot) {
+  const get=id=>document.getElementById('trial'+id)
+  const panel=get('Panel'),shot=get('Shot'),cursor=get('Cursor'),canvas=get('Plot')
+  const fmt=(x,d=2)=>Number.isFinite(x)?x.toFixed(d):'—'
+  let model,rows=[],revision=0
+  function clear(){
+    revision++
+    panel.hidden=true
+    model=null;rows=[]
+    shot.replaceChildren()
+  }
+  function sensitivity(){
+    const power=+get('Duty').value,rate=+get('Return').value
+    get('DutyValue').textContent=power+' %'
+    get('Rate').textContent=fmt(rate,1)+' g/s'
+    const result=previewTargets(model,2,power,rate)
+    get('Impact').textContent=result?
+      '戻り流ゼロとした上流目標は、固定 '+fmt(2+model.fixed)+' bar、動的 '+fmt(result.upstream)+' bar。'+
+      '同じ上流圧・出力で戻り流の仮定を変えたときの動的推定圧の差は '+fmt(result.shift,3)+' bar です。':
+      '2 barの目標または仮定した戻り流がモデルの範囲を超えています。'
+  }
+  function draw(){
+    if(panel.hidden)return
+    const w=canvas.clientWidth,H=canvas.clientHeight,d=Math.min(window.devicePixelRatio||1,3)
+    if(!w||!H)return
+    canvas.width=w*d;canvas.height=H*d
+    if(!rows.length)return
+    const selected=rows[+cursor.value]
+    if(!selected)return
+    const [ms,fixed,dynamic]=selected
+    get('Time').textContent=fmt(ms/1000)+' 秒'
+    get('Readout').textContent='#'+shot.value+'　固定 '+fmt(fixed)+' bar　動的 '+fmt(dynamic)+' bar'+
+      (fixed!=null&&dynamic!=null?'　差 '+fmt(Math.abs(dynamic-fixed))+' bar':'')
+    const c=canvas.getContext('2d'),left=23,right=w-16,top=12,bottom=H-23
+    c.scale(d,d);c.font='11px system-ui'
+    const end=rows.at(-1)[0]||1
+    const high=Math.max(4,Math.ceil(rows.reduce((m,r)=>Math.max(m,r[1]||0,r[2]||0),0)/4)*4)
+    const x=t=>left+t*(right-left)/end, y=p=>bottom-p*(bottom-top)/high
+    for(let i=0;i<=4;i++){
+      const p=i*high/4,t=i*end/4
+      c.fillStyle='#34414a';c.fillRect(left,y(p),right-left,1)
+      c.fillStyle='#a7b1bd';c.textAlign='right';c.fillText(p,left-5,y(p)+4)
+      c.textAlign='center';c.fillText(+(t/1000).toFixed(1)+'s',x(t),H-5)
+    }
+    c.fillStyle='#8695a4';c.fillRect(x(ms),top,1,bottom-top)
+    for(const col of [1,2]){
+      c.beginPath();c.lineWidth=2
+      c.strokeStyle=c.fillStyle=col===1?'#6ecaff':'#61e1ac'
+      c.setLineDash(col===1?[5,4]:[])
+      let gap=true
+      for(const r of rows){
+        if(r[col]==null){gap=true;continue}
+        if(gap)c.moveTo(x(r[0]),y(r[col]))
+        else c.lineTo(x(r[0]),y(r[col]))
+        gap=false
+      }
+      c.stroke()
+      if(selected[col]!=null){c.beginPath();c.arc(x(ms),y(selected[col]),3,0,2*Math.PI);c.fill()}
+    }
+  }
+  async function replay(data){
+    const ticket=++revision,id=shot.value
+    rows=[];canvas.hidden=cursor.disabled=true
+    get('Time').textContent='';get('Readout').textContent='読み込み中…'
+    try{
+      const record=data||await fetchShot(id)
+      if(ticket!==revision)return
+      if(record.partial || record.count!==record.samples?.length)throw Error('完全な履歴を選んでください')
+      rows=previewCompensation(model,record.samples)
+      if(!rows.length)throw Error('この履歴には比較に必要な連続データがありません')
+      let at=rows.length-1
+      while(at>=0&&(rows[at][1]==null||rows[at][2]==null))at--
+      if(at<0)throw Error('両方の圧力を推定できる区間がありません')
+      cursor.max=rows.length-1;cursor.value=at
+      canvas.hidden=cursor.disabled=false
+      draw()
+    }catch(e){
+      if(ticket===revision){rows=[];get('Readout').textContent='#'+id+'　'+e.message}
+    }
+  }
+  function show(h,id,data,point,ids){
+    clear()
+    model={...h,fixed:h.fixed||Math.round(h.p1*100)/100}
+    get('Source').textContent='負荷 #'+id+'　'+fmt(point.startMs/1000)+'〜'+fmt(point.endMs/1000)+' 秒。戻り流は未確認です。比較操作では校正値は変わりません。'
+    get('Pressure').textContent=fmt(point.p)+' bar'
+    get('Flow').textContent=fmt(point.q,4)+' g/s'
+    get('Spread').textContent='圧力の標準偏差 '+fmt(point.sd,3)+' bar。カップに出た流量を使った暫定値です。'
+    get('Fixed').textContent='固定 '+fmt(model.fixed)+(h.fixed?'':'（低流量点）')
+    for(const key of ids)shot.add(new Option('ショット #'+key,key))
+    shot.value=String(id)
+    get('Duty').value=60;get('Return').value=1
+    panel.hidden=false
+    sensitivity();replay(data)
+  }
+  cursor.oninput=draw
+  shot.onchange=()=>replay()
+  get('Duty').oninput=get('Return').oninput=sensitivity
+  return {show,draw,clear}
+}
 // END ANALYZER
+const trial=createTrialPanel(async id=>(await api('/shot?id='+id)).json())
 const calKeys=['p1','q1','u1','p2','q2','u2','pMax','qMax','pLoad','qLoad']
 const names=['低流量点 bar','低流量点 g/s','出力① %','中流量点 bar','中流量点 g/s','出力② %','空流し最大 bar','最大時 g/s','負荷時 bar','負荷時 g/s']
 const num=(x,n=2)=>Number.isFinite(x)?x.toFixed(n):'—'
@@ -822,11 +1422,15 @@ for(const [i,key] of calKeys.entries()){
   l.textContent=names[i];l.append(input)
   $(i<8?'valveData':'loadData').append(l)
   input.oninput=()=>{
-    if(i<8){$('pLoad').value=$('qLoad').value='';$('fitRows').replaceChildren()}
+    clearFit()
+    if(i<8){
+      valveSource=null
+      $('pLoad').value=$('qLoad').value=''
+    }
     showModel()
   }
 }
-$('fixed').oninput=showModel
+$('fixed').oninput=()=>{clearFit();showModel()}
 function candidate(){
   return Object.fromEntries(['fixed',...calKeys].map(k=>[k,$(k).validity.badInput?NaN:+$(k).value]))
 }
@@ -883,62 +1487,148 @@ function showModel(){
 }
 function loadModel(){
   const h=cfg.hydraulics||{}
-  $('hydroState').textContent=[h.fixed?'固定 '+num(h.fixed)+' bar':'',h.pLoad?'動的利用可':h.pMax?'空流し済み':''].filter(Boolean).join(' · ')||'未校正'
+  valveSource=null
+  $('trialSaved').hidden=!cfg.trialProfile
+  $('trialMsg').textContent=''
+  $('trialState').textContent=cfg.trial?'暫定 2 bar 蒸らし　'+trialLabel(cfg.trial):''
+  $('trialConsent').textContent=cfg.trial?'暫定値（負荷 #'+cfg.trial.loadSource+'）で今回の蒸らしを試します。2 bar は推定目標です。給水・受け容器・DOT を確認しました。':''
+  $('hydroState').textContent=[h.fixed?'固定 '+num(h.fixed)+' bar':'',h.pLoad?'動的利用可':h.pMax?'空流し済み':'',cfg.trial?'暫定あり':''].filter(Boolean).join(' · ')||'未校正'
   for(const k of ['fixed',...calKeys])$(k).value=h[k]||''
   $('example').hidden=cfg.profiles.length>=8||!(h.fixed||h.pLoad)
-  $('fitRows').replaceChildren();$('fitNotice').textContent=''
+  clearFit()
   showModel()
+}
+// Keep the source across the change from the valve to the load selector.
+// Never attribute manually edited numbers to a measured shot.
+let fitVersion=0,valveSource=null,trialDraft=null
+function trialLabel(t){
+  const cap=t.source===t.maxSource?'':'・最大 #'+t.maxSource
+  return '空流し #'+t.source+cap+'・負荷 #'+t.loadSource+'（'+num(t.hydraulics.pLoad)+' bar / '+num(t.hydraulics.qLoad,4)+' g/s）'
+}
+function clearFit(){
+  fitVersion++
+  trialDraft=null
+  $('trialOffer').hidden=true
+  trial.clear()
+  $('fitRows').replaceChildren();$('fitNotice').textContent=''
 }
 async function refreshCal(){
   try{
     const ids=await (await api('/shots')).json()
-    $('calShot').replaceChildren(new Option('履歴を選択',''),...ids.sort((a,b)=>b-a).map(i=>new Option('ショット #'+i,i)))
+    ids.sort((a,b)=>b-a)
+    for(const [key,label] of [['calShot','履歴を選択'],['calMaxShot','同じ履歴を使う']])
+      $(key).replaceChildren(new Option(label,''),...ids.map(i=>new Option('ショット #'+i,i)))
+    clearFit()
   }catch(e){$('fitNotice').textContent=e.message}
 }
 $('hydro').ontoggle=()=>{if($('hydro').open){showModel();refreshCal()}}
 $('calRefresh').onclick=refreshCal
-$('calShot').onchange=()=>{$('fitRows').replaceChildren();$('fitNotice').textContent=''}
+$('calShot').onchange=()=>{$('calMaxShot').value='';clearFit()}
+$('calMaxShot').onchange=clearFit
 async function fit(load){
   const id=$('calShot').value,rev=cfg.rev
+  const maxId=load?'':$('calMaxShot').value
+  clearFit()
+  const version=fitVersion
+  const stale=()=>version!==fitVersion||rev!==cfg?.rev||$('hydroFields').disabled
   try{
     if(!id)throw Error('解析するショットを選択してください')
+    if(maxId===id)throw Error('最大出力には別の履歴を指定するか「同じ履歴を使う」を選択してください')
     const data=await (await api('/shot?id='+id)).json()
-    if(rev!==cfg?.rev||id!==$('calShot').value)return
+    if(stale())return
     if(data.partial||!['done','stop'].includes(data.stop))throw Error('重量停止・中断・異常停止の履歴は使えません')
     if(load){
       if(data.calibration)throw Error('空流しとは別の負荷記録を選択してください')
       if(data.estimates)throw Error('補正を使っていない負荷測定の記録が必要です')
       const r=analyzeLoad(data.samples)
+      if(r.issue==='pressure' && data.partial===false && data.count===data.samples.length){
+        const point=analyzeLoadTrial(data.samples)
+        if(point.reason)throw Error(r.reason+'。8秒の試算でも '+point.reason)
+        const h={...candidate(),pLoad:point.p,qLoad:point.q}
+        if(!h.pMax)throw Error('先に同条件の空流しを解析してください')
+        const why=modelIssue(h)
+        if(why)throw Error(why)
+        const ids=Array.from($('calShot').options,o=>o.value).filter(Boolean)
+        trial.show(h,id,data,point,ids)
+        const whyTrial=!valveSource?'暫定保存するには先にこの画面で空流しを解析してください。':
+          data.stop!=='done'?'暫定保存には完了した負荷記録が必要です。':
+          h.pMax+2>h.pLoad?'2 bar 蒸らしは負荷の測定範囲を超えます。':''
+        if(!whyTrial){
+          trialDraft={...valveSource,loadSource:+id,hydraulics:Object.fromEntries(calKeys.map(k=>[k,h[k]]))}
+          $('trialCandidate').textContent=trialLabel(trialDraft)
+          $('trialOffer').hidden=false
+        }
+        $('fitNotice').textContent='圧力の揺れが大きいため末尾8秒で試算しました。通常の負荷欄は変更していません。'+whyTrial
+        return
+      }
       if(r.reason)throw Error(r.reason)
       if(!confirm('ショット #'+id+' は、粉を使わず、一定の負荷でバイパス流のない独立した測定ですか？'))return
       $('pLoad').value=r.p;$('qLoad').value=r.q
     }else{
+      valveSource=null
       if(!data.calibration||data.stop!=='done'||data.estimates)throw Error('完了したバルブ校正の履歴を選択してください')
-      const a=analyzeValve(data.samples)
-      $('fitRows').replaceChildren()
+      const maximum=maxId?await (await api('/shot?id='+maxId)).json():null
+      if(stale())return
+      const a=maxId?analyzeValvePair(data,maximum):analyzeValve(data.samples)
+      if(maxId&&a.valve&&!confirm('#'+id+' の低・中流量と #'+maxId+' の最大出力を使います。バルブ・ポンプ・センサーと設定は同じですか？ 反映すると負荷の入力欄は空になります。'))return
       for(const [i,r] of a.rows.entries()){
         const e=document.createElement('p'),n=document.createElement('b'),note=document.createElement('small')
         n.textContent=String(i+1)
         const status=r.reason?'除外 · '+(r.reason===a.reason?'上記の理由で最大値を保留':r.reason):
-          (r.selected?'採用':'候補')+(r.pulsing?' · 脈動あり、平均圧は安定':'')
-        note.textContent=status+(Number.isFinite(r.sd)?'　圧力の標準偏差 '+num(r.sd)+' bar':'')
+          (r.selected?'採用':'候補')+(r.alternating?' · 交互の揺れを確認':r.pulsing?' · 脈動あり、平均圧は安定':'')
+        note.textContent=(maxId?'#'+(i===6?maxId:id)+'　':'')+status+(Number.isFinite(r.sd)?'　圧力の標準偏差 '+num(r.sd)+' bar':'')
         e.append(n,num(r.p)+' bar　'+num(r.q)+' g/s　'+num(r.power,1)+' %',note)
         if(!r.reason)e.className='mint'
         $('fitRows').append(e)
       }
       if(!a.valve)throw Error(a.reason)
       for(const k of calKeys)$(k).value=a.valve[k]||''
+      if(data.partial===false&&data.count===data.samples.length)
+        valveSource={source:+id,maxSource:+(maxId||id)}
     }
-    $('fitNotice').textContent='#'+id+' の'+(load?'負荷':'空流し')+'を反映しました。まだ保存していません。'
+    const source=maxId?'#'+id+' の低・中流量と #'+maxId+' の最大出力':'#'+id+' の'+(load?'負荷':'空流し')
+    $('fitNotice').textContent=source+'を反映しました。まだ保存していません。'
     showModel()
-  }catch(e){$('fitNotice').textContent=e.message+'。入力値は変更していません。'}
+  }catch(e){if(!stale())$('fitNotice').textContent=e.message+'。入力値は変更していません。'}
 }
 $('fitValve').onclick=()=>fit(false)
 $('fitLoad').onclick=()=>fit(true)
+let writingTrial=false
+async function changeTrial(save){
+  if(writingTrial||loading||!cfg||$('hydroFields').disabled)return
+  const item=save?trialDraft:cfg.trial
+  if(!item)return
+  const message=save?trialLabel(item)+'\n粉を入れず、同じ機材と設定で測定しましたか？ 戻り水は未確認です。暫定値を「暫定 2 bar 蒸らし」専用に'+(cfg.trial?'上書き':'保存')+'します。':
+    '暫定値と専用の「暫定 2 bar 蒸らし」を解除します。'
+  if(!confirm(message+'\n保存済みの通常補正とレシピは変わりません。未保存の編集は破棄されます。'))return
+  const body={v:4,rev:cfg.rev,op:save?'saveTrial':'clearTrial'}
+  if(save)Object.assign(body,{trial:item,trialAck:true})
+  writingTrial=true
+  render()
+  try{
+    await api('/plans',{method:'POST',body:new URLSearchParams({change:JSON.stringify(body)})})
+    await load()
+    if(cfg?.rev!==((body.rev+1)>>>0)||!!cfg?.trialProfile!==save)throw Error('画面を再読み込みして暫定値を確認してください。')
+    $('trialMsg').textContent=save?'暫定保存しました。「蒸らしを選択」で抽出画面に移ります。':'暫定値を解除しました。'
+  }catch(e){$('trialMsg').textContent=e.message}
+  finally{
+    writingTrial=false
+    render()
+    $(save&&cfg?.trialProfile?'trialSaved':'trialMsg').scrollIntoView({block:'center'})
+  }
+}
+$('saveTrial').onclick=()=>changeTrial(true)
+$('clearTrial').onclick=()=>changeTrial(false)
+$('openTrial').onclick=()=>{
+  if(!cfg?.trialProfile)return
+  $('mode').value=trialId
+  $('mode').onchange()
+  go('brew')
+}
 async function saveModel(op){
   try{
     if(dirty&&!confirm('プロファイル編集中の変更は破棄されます。続けますか？'))return
-    if(op==='clear'&&!confirm('保存済みの補正値をすべて解除しますか？ 補正を使うプロファイルは再校正まで開始できません。'))return
+    if(op==='clear'&&!confirm('通常の補正値を解除しますか？ 暫定値は別に解除してください。'))return
     const body={v:4,op:'hydraulics',rev:cfg.rev,hydraulics:op==='clear'?{}:candidate()}
     if(op!=='clear'&&modelIssue(body.hydraulics))throw Error(modelIssue(body.hydraulics))
     await api('/plans',{method:'POST',body:new URLSearchParams({change:JSON.stringify(body)})})
@@ -949,8 +1639,8 @@ async function saveModel(op){
 $('saveHydro').onclick=()=>saveModel('save')
 $('clearHydro').onclick=()=>saveModel('clear')
 
-const calibrationId=8 // reserved outside the eight editable slots
-const profileAt=i=>i===calibrationId?cfg?.calibrationProfile:cfg?.profiles[i]
+const calibrationId=8,trialId=9 // reserved outside the eight editable slots
+const profileAt=i=>i===trialId?cfg?.trialProfile:i===calibrationId?cfg?.calibrationProfile:cfg?.profiles[i]
 const current=()=>profileAt(+$('mode').value)
 function send(cmd,extra={}){
   if(!ws||ws.readyState!==1||(!fresh()&&cmd!=='stop'))return
@@ -997,7 +1687,9 @@ function dashboard(f,run,own,manual,p,w){
  }
  $('calWarning').hidden=!p?.calibration||busy||!!f.rec
  if($('calWarning').hidden||!fresh())$('calAck').checked=false
- $('hydroFields').disabled=$('editFields').disabled=$('tuning').disabled=busy||!!f.rec||!cfg
+ $('trialWarning').hidden=+$('mode').value!==trialId||!cfg?.trialProfile||busy||!!f.rec
+ if($('trialWarning').hidden||!fresh()||screen!=='brew')$('trialAck').checked=false
+ $('hydroFields').disabled=$('editFields').disabled=$('tuning').disabled=busy||!!f.rec||!cfg||writingTrial
  // Keep stop reachable through zero-output phases and stale telemetry,
  // even on a second phone. Post-shot logging by itself is not a run.
  $('stop').disabled=!(ws?.readyState===1&&busy)
@@ -1006,16 +1698,20 @@ function dashboard(f,run,own,manual,p,w){
 }
 function render(){
   const f=frame||{},own=f.owner===me&&me!==0,run=!!f.owner,manual=$('mode').value==='-1'
+  networkButtons()
   const p=current(),w=p?.steps.at(-1).weight||0
+  const isTrial=+$('mode').value===trialId
+  const issue=isTrial&&!cfg?.trial?'暫定値がありません':stepIssue(p?.steps,isTrial?cfg.trial.hydraulics:cfg?.hydraulics)
   dashboard(f,run,own,manual,p,w)
   const blocked=f.startState==='pressure'
   const pressureReason='圧力待ち　'+(f.instant>=1&&f.p>=1?'瞬時値・平均値':f.instant>=1?'瞬時値':'平均値')+'が1.00 bar以上'
   $('zero').disabled=!fresh()||run||!!f.rec||blocked||f.instant>=.5||f.p>=.5||f.startState==='samples'||f.p==null||f.instant==null
-  let problem=!fresh()?'接続待ち':f.held?'未保存の履歴を確認してください':!f.zInit||!f.zTest?'Z-C 初期化エラー':f.p==null||f.startState==='sensor'?'圧力センサーを確認してください':
+  let problem=uploading||f.updating?'ファームウェア更新中':!fresh()?'接続待ち':f.held?'未保存の履歴を確認してください':!f.zInit||!f.zTest?'Z-C 初期化エラー':f.p==null||f.startState==='sensor'?'圧力センサーを確認してください':
     f.post?'停止後の記録を保存中':f.startState==='samples'?'圧力測定の安定待ち':blocked?pressureReason+(!f.hz?' · ゼロクロス信号待ち':''):!f.hz?'ゼロクロス信号待ち':!cfg||cfg.rev!==f.rev?'設定を読み込み中':
-    f.rec?'記録中':!f.ready?'残圧または測定の安定待ち':stepIssue(p?.steps)?stepIssue(p.steps):(w||p?.calibration)&&(f.ble!=='ok'||f.g==null||Math.abs(f.g)>.3)?'DOT 接続後、風袋引きしてください':manual&&!+$('speed').value?'設定出力を選んでください':''
+    f.rec?'記録中':!f.ready?'残圧または測定の安定待ち':issue?issue:(w||p?.calibration)&&(f.ble!=='ok'||f.g==null||Math.abs(f.g)>.3)?'DOT 接続後、風袋引きしてください':manual&&!+$('speed').value?'設定出力を選んでください':''
   if(!problem&&p?.calibration&&!$('calAck').checked)problem='空流しの準備を確認してください'
-  $('start').disabled=screen!=='brew'||!!problem||run||!!requested||!me
+  if(!problem&&isTrial&&!$('trialAck').checked)problem='暫定値の使用を確認してください'
+  $('start').disabled=screen!=='brew'||!!problem||run||!!requested||writingTrial||!me
   const link=ws?.readyState===1
   const note=run?(!fresh()?'通信遅延 · 抽出状態を確認':own?(p&&f.phaseId>=0?'フェーズ '+(f.phaseId+1)+' / '+p.steps.length+'　'+f.stage:'手動抽出中'):'ほかの端末で抽出中'):requested?'開始を確認中…':screen==='brew'?[reasons[f.why],problem].filter(Boolean).join(' · ')||'抽出準備完了':''
   $('reason').textContent=link?note:'再接続中 · 機器の状態を確認してください'
@@ -1024,8 +1720,8 @@ function render(){
   document.querySelector('footer').hidden=screen!=='brew'&&!run&&!requested&&!$('status').textContent&&link
 
 }
-$('calAck').onchange=render
-$('mode').onchange=()=>{$('calAck').checked=false;preview=false;render();redraw()}
+$('trialAck').onchange=$('calAck').onchange=render
+$('mode').onchange=()=>{$('trialAck').checked=$('calAck').checked=false;preview=false;render();redraw()}
 $('jump').onclick=()=>go('brew')
 $('switchView').onclick=()=>{preview=!preview;render();redraw()}
 for(const [id,d] of [['less',-1],['more',1]])$(id).onclick=()=>{
@@ -1040,7 +1736,9 @@ $('speed').oninput=()=>{
 $('start').onclick=()=>{
   if($('start').disabled||!fresh())return
   if(current()?.calibration&&!$('calAck').checked)return
-  preview=false;send('start',{v:4,calAck:$('calAck').checked,index:+$('mode').value,power:+$('speed').value,rev:cfg.rev})
+  const index=+$('mode').value,trialAck=index===trialId&&$('trialAck').checked
+  if(index===trialId&&!trialAck)return
+  preview=false;send('start',{v:4,calAck:$('calAck').checked,trialAck,index,power:+$('speed').value,rev:cfg.rev})
   requested=Date.now();$('status').textContent='';render()
 }
 $('stop').onclick=()=>{
@@ -1103,10 +1801,11 @@ async function load(index){
   try{
     const data=await (await api('/plans')).json()
     const mode=index??(!cfg?0:+$('mode').value)
-    cfg=data;$('calAck').checked=false;loadModel()
+    cfg=data;$('trialAck').checked=$('calAck').checked=false;loadModel()
     $('mode').replaceChildren(new Option('手動','-1'));$('editPick').replaceChildren()
     cfg.profiles.forEach((p,i)=>{for(const id of ['mode','editPick'])$(id).add(new Option(p.name,i))})
     if(cfg.calibrationProfile)$('mode').add(new Option(cfg.calibrationProfile.name,calibrationId))
+    if(cfg.trialProfile)$('mode').add(new Option(cfg.trialProfile.name,trialId))
     if(cfg.profiles.length<8)$('editPick').add(new Option('＋ 新規作成',cfg.profiles.length))
     if(profileAt(mode))$('mode').value=mode
     if(cfg.profiles[mode])$('editPick').value=mode
@@ -1141,7 +1840,7 @@ function connect(){
     if(Date.now()-lastUpdate>2000)ws.close()
     if(frame?.owner===me&&me)send('beat')
     if(requested&&Date.now()-requested>1400){requested=0;send('stop');$('status').textContent='開始できません。接続と測定値を確認してください。'}
-    if(!cfg||(fresh()&&cfg.rev!==frame.rev))load()
+    if(!writingTrial&&(!cfg||(fresh()&&cfg.rev!==frame.rev)))load()
     render()
   },500)
   ws.onmessage=e=>{
@@ -1208,8 +1907,7 @@ function connect(){
   }
 }
 addEventListener('pagehide',()=>{if(requested||me&&frame?.owner===me)send('stop');ws?.close()})
-$('key').disabled=true;$('form').querySelector('button').disabled=true
-$('form').querySelector('p').textContent='デモではWi-Fi設定を変更できません。'
+$('network').hidden=true
 $('zero').onclick=()=>alert('デモではゼロ点校正を行いません。')
 connect()
 </script></html>

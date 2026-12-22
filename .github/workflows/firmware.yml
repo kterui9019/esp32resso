@@ -12,6 +12,8 @@ on:
       - 'platformio.ini'
       - 'scripts/wifi_config.py'
       - 'scripts/wifi_public.h'
+      - 'scripts/package_firmware.py'
+      - 'scripts/publish_firmware.sh'
   workflow_dispatch:
 
 permissions:
@@ -64,7 +66,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firmware-${{ github.sha }}
-          path: dist/firmware.bin
+          path: |
+            dist/firmware.bin
+            dist/ota.bin
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -85,7 +89,7 @@ jobs:
         with:
           name: firmware-${{ github.sha }}
           path: dist
-      - name: Publish verified binary for this commit
+      - name: Publish verified USB and OTA images for this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/publish_firmware.sh

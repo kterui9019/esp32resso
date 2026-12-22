@@ -1,0 +1,171 @@
+#include "../src/plans.h"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+// Synthetic data. Source IDs describe the fit and do not select a recipe.
+const char* saveTrial = R"({
+  "v":4,"rev":1,"op":"saveTrial","trialAck":true,
+  "trial":{"source":1,"maxSource":2,"loadSource":3,"hydraulics":{
+    "p1":5,"q1":1,"u1":40,"p2":6,"q2":3,"u2":70,
+    "pMax":6.5,"qMax":4,"pLoad":10.5,"qLoad":2}}
+})";
+
+static Plans configured() {
+  Plans p{};
+  p.defaults();
+  p.hydraulics.fixed = 4;
+  assert(!p.byId(9));
+  DynamicJsonDocument d(4096);
+  assert(!deserializeJson(d, saveTrial));
+  auto reject = [&]() {
+    assert(!p.change(d.as<JsonVariantConst>()));
+    assert(p.rev == 1 && !p.byId(9) && p.hydraulics.fixed == 4);
+    assert(!deserializeJson(d, saveTrial));
+  };
+  d.remove("trialAck"); reject();
+  d["trialAck"] = 1; reject();
+  d["trialAck"] = false; reject();
+  d["v"] = 3; reject();
+  d["trial"]["maxSource"] = 0; reject();
+  d["trial"]["loadSource"] = 2; reject();
+  d["trial"]["loadSource"] = 1; reject();
+  d["trial"]["source"] = "1"; reject();
+  d["trial"]["hydraulics"]["fixed"] = 4; reject();
+  d["trial"]["hydraulics"].remove("qLoad"); reject();
+  d["trial"]["hydraulics"]["qLoad"] = 4; reject();
+  // A valid pump curve can still lack headroom for a 2 bar target.
+  d["trial"]["hydraulics"]["pLoad"] = 8; reject();
+  assert(p.change(d.as<JsonVariantConst>()) && p.rev == 2);
+  assert(!p.change(d.as<JsonVariantConst>())); // stale revision
+  const Profile* pre = p.byId(9);
+  assert(pre && pre->count == 3 && p.indexOf(pre) == 9 && p.allowed(*pre));
+  assert(p.count == 4 && p.byId(8)->calibration);
+  assert(p.modelFor(pre).dynamicValid() && p.modelFor(pre).fixed == 0);
+  assert(p.modelFor(nullptr).fixed == 4 && !p.modelFor(p.byId(0)).dynamicValid());
+  Profile copied = *pre;
+  assert(!p.allowed(copied) && p.indexOf(&copied) == -1);
+  return p;
+}
+
+static void persistence() {
+  Plans p = configured(), loaded{};
+  DynamicJsonDocument doc(Plans::JsonCapacity);
+  p.write(doc);
+  assert(!doc.overflowed() && !doc.containsKey("trialProfile"));
+  assert(doc["trial"]["maxSource"] == 2 && !doc["trial"]["hydraulics"].containsKey("fixed"));
+  std::string out;
+  serializeJson(doc, out);
+  assert(!deserializeJson(doc, out) && loaded.read(doc.as<JsonVariantConst>()));
+  assert(loaded.byId(9) && loaded.trial.loadSource == 3 && loaded.trial.source == 1);
+  assert(loaded.trial.hydraulics.pLoad == 10.5 && loaded.hydraulics.fixed == 4);
+  doc["trial"]["hydraulics"]["qLoad"] = "bad";
+  assert(loaded.read(doc.as<JsonVariantConst>()));
+  assert(!loaded.byId(9) && loaded.hydraulics.fixed == 4 && loaded.count == 4);
+  doc.remove("trial");
+  assert(p.read(doc.as<JsonVariantConst>()) && !p.byId(9));
+
+  // A single completed calibration may supply both free-flow points.
+  DynamicJsonDocument d(4096);
+  assert(!deserializeJson(d, saveTrial));
+  d["rev"] = p.rev;
+  d["trial"]["source"] = 2;
+  assert(p.change(d.as<JsonVariantConst>()) && p.byId(9));
+  assert(!deserializeJson(d, R"({"op":"hydraulics","hydraulics":{"fixed":5}})"));
+  d["rev"] = p.rev;
+  assert(p.change(d.as<JsonVariantConst>()) && p.byId(9) && p.hydraulics.fixed == 5);
+  d["op"] = "clearTrial";
+  d["rev"] = p.rev;
+  assert(!p.change(d.as<JsonVariantConst>()) && p.byId(9));
+  d["v"] = 4;
+  assert(p.change(d.as<JsonVariantConst>()) && !p.byId(9));
+  assert(p.hydraulics.fixed == 5 && p.count == 4);
+  doc.clear();
+  p.writeResponse(doc);
+  assert(!doc.containsKey("trial") && !doc.containsKey("trialProfile"));
+}
+
+static void fullPlans() {
+  Plans p = configured(), loaded{};
+  p.count = MaxProfiles;
+  p.hydraulics = p.trial.hydraulics;
+  for (int i = 0; i < p.count; ++i) {
+    auto& v = p.items[i];
+    v.count = MaxStages;
+    snprintf(v.name, sizeof v.name, "%064d", i);
+    for (int k = 0; k < MaxStages; ++k) {
+      auto& s = v.steps[k];
+      s = Stage{"pre", true, false, 2, 1000, 0, 0, Basis::Dynamic};
+      snprintf(s.name, sizeof s.name, "%048d", i * MaxStages + k);
+    }
+  }
+  DynamicJsonDocument d(Plans::JsonCapacity);
+  p.write(d);
+  assert(!d.overflowed());
+  std::string out;
+  serializeJson(d, out);
+  assert(!deserializeJson(d, out) && loaded.read(d.as<JsonVariantConst>()));
+  assert(loaded.count == MaxProfiles && loaded.byId(7) && loaded.byId(8) && loaded.byId(9));
+  d.clear();
+  loaded.writeResponse(d);
+  assert(!d.overflowed() && d["profiles"].size() == MaxProfiles);
+  assert(d["trialProfile"]["steps"][0]["mode"] == "dynamic");
+  assert(d["trialProfile"]["steps"][2]["weight"] == 35);
+  assert(d["trial"]["source"] == 1 && d["calibrationProfile"]["calibration"] == true);
+}
+
+static void startsAndStops() {
+  Plans p = configured();
+  const Profile* pre = p.byId(9);
+  StaticJsonDocument<512> d;
+  auto allowed = [&](const Profile* v) { return p.startAllowed(*v, d.as<JsonVariantConst>()); };
+  d["v"] = 4;
+  assert(!allowed(pre) && allowed(p.byId(0)) && !allowed(p.byId(8)));
+  d["calAck"] = true;
+  assert(allowed(p.byId(8)) && !allowed(pre));
+  d["trialAck"] = "true";
+  assert(!allowed(pre));
+  d["trialAck"] = true;
+  d["v"] = 3;
+  assert(!allowed(pre));
+  d["v"] = 4;
+  assert(allowed(pre));
+  Controller c;
+  c.hydraulics = p.modelFor(pre);
+  c.begin(1, 0, pre, 0, 0);
+  assert(c.needsScale);
+  for (unsigned t = 50; t <= 13000; t += 50) {
+    c.heartbeat = t;
+    c.update(t, 6, 6, true, 0);
+    assert(c.running());
+    if (t < 8000) {
+      assert(c.puckTarget == 2 && c.target >= 6.5 && c.target <= 8.5);
+    } else if (t < 13000) {
+      assert(c.output == 0 && isnan(c.puckTarget));
+    } else {
+      assert(c.target == 9 && isnan(c.puckTarget) && c.output > 0);
+    }
+  }
+  c.update(13050, 9, 9, true, 33.5f);
+  assert(!c.running() && c.output == 0 && !strcmp(c.reason, "weight"));
+  c.begin(1, 0, pre, 0, 0);
+  c.update(50, 6, 6, true, NAN);
+  assert(!c.running() && !strcmp(c.reason, "scale"));
+  c.begin(1, 0, pre, 0, 0);
+  c.update(50, 14, 6, true, 0);
+  assert(!c.running() && !strcmp(c.reason, "pressure"));
+  c.begin(1, 0, pre, 0, 0);
+  for (unsigned t = 50; t <= 43000; t += 50) {
+    c.heartbeat = t;
+    c.update(t, 6, 6, true, 0);
+  }
+  assert(!c.running() && c.output == 0 && !strcmp(c.reason, "threshold"));
+}
+
+int main() {
+  persistence();
+  fullPlans();
+  startsAndStops();
+  puts("Provisional model, built-in recipe, acknowledgements and stop guards OK");
+}

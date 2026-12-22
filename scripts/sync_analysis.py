@@ -8,7 +8,9 @@ source = page.read_text()
 start, end = "// BEGIN ANALYZER\n", "// END ANALYZER"
 before, after = source.split(start)
 _, after = after.split(end)
-result = before + start + (root / "scripts/valve-analysis.js").read_text().rstrip() + "\n" + end + after
+modules = ("valve-analysis.js", "compensation-preview.js", "trial-panel.js")
+code = "\n\n".join((root / "scripts" / file).read_text().rstrip() for file in modules)
+result = before + start + code + "\n" + end + after
 if "--check" in sys.argv:
     if result != source:
         sys.exit("Run python3 scripts/sync_analysis.py")

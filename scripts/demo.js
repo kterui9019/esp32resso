@@ -11,8 +11,16 @@
   const hydraulics={fixed:0,p1:0,q1:0,p2:0,q2:0,pMax:0,qMax:0,u1:0,u2:0,pLoad:0,qLoad:0}
   const calibrationProfile={name:'バルブ校正',calibration:true,
     steps:Array.from({length:7},(_,i)=>({...phase(i===6?'最大出力':'測定 '+(i+1),i===6?100:4+i*.5,8),bar:i<6}))}
-  const profileAt=i=>i===8?calibrationProfile:profiles[i]
+  const trialProfile={name:'暫定 2 bar 蒸らし',steps:[
+    {...phase('蒸らし',2,8),mode:'dynamic'},{...phase('休止',0,5),bar:false},phase('抽出',9,30,false,35)
+  ]}
   const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile}
+  const profileAt=i=>i===9?plans.trialProfile:i===8?calibrationProfile:profiles[i]
+  function validTrial({source,maxSource,loadSource,hydraulics:h}={}){
+    return [source,maxSource,loadSource].every(id=>Number.isInteger(id)&&id>0&&id<=0xffffffff)&&
+      source!==loadSource&&maxSource!==loadSource&&previewHydraulics(h)&&
+      !('fixed' in h)&&h.pMax+2<=h.pLoad
+  }
   // Synthetic plateaus [bar, command %, g/s]. No parameters are pre-applied.
   const valve=[[4,23,0],[4.5,31,.4],[5,42,1.2],[5.5,52,2],[6,65,2.8],[6.5,81,3.6],[6.8,100,4.2]]
   function sampleAt(ms,steps) {
@@ -25,9 +33,11 @@
     const samples=Array.from({length:steps.length*160+1},(_,i)=>sampleAt(i*50,steps))
     return {name,calibration,samples,count:samples.length,stop:'done',partial:false,demo:true,final_g:samples.at(-1)[3]}
   }
-  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]])}
+  const ripple=example('模擬負荷・脈動',[[11.5,100,2.1],[11.5,100,2.1]])
+  for(const row of ripple.samples)row[1]+=.38*Math.sin(row[0]*2*Math.PI/1000)
+  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]]),3:ripple}
   const now=()=>Math.round(performance.now())
-  let n=0,saved=2,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
+  let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
   let phaseStart=0,from=0,previousPower=0,estimates=false
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
@@ -49,6 +59,15 @@
         else if(x.op==='erase')profiles.splice(x.i,1)
         else if(x.op==='gains')for(const k of ['kp','ki','drip'])plans[k]=x[k]
         else if(x.op==='hydraulics')plans.hydraulics={...hydraulics,...x.hydraulics}
+        else if(x.op==='saveTrial'){
+          if(x.v!==4||x.trialAck!==true||!x.trial||!validTrial(x.trial))return reply(undefined,422)
+          plans.trial=x.trial
+          plans.trialProfile=trialProfile
+        }
+        else if(x.op==='clearTrial'&&x.v===4){
+          delete plans.trial
+          delete plans.trialProfile
+        }
         else return reply(undefined,422)
         plans.rev++
         return reply(undefined,204)
@@ -67,8 +86,7 @@
   }
   function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=now();code=reason}
   // The simulated flow is a visual stand-in, not a prediction for a physical machine.
-  function estimate(mode,value,ms){
-    const h=plans.hydraulics
+  function estimate(mode,value,ms,h=plans.hydraulics){
     if(mode==='dynamic'&&!(h.pLoad>=h.pMax+1&&h.qLoad>0&&h.qLoad<h.qMax&&value+h.pMax<=h.pLoad))return null
     const flow=mode==='dynamic'?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
     const drop=mode==='dynamic'?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
@@ -86,6 +104,7 @@
           const dt=(t-start-elapsed)/1000
           elapsed=t-start
           if(plan){
+            const h=profileId===9?plans.trial.hydraulics:plans.hydraulics
             let ms=elapsed-phaseStart,s=plan.steps[phaseId]
             if(ms>=s.ms||(s.until&&p>=s.until)){
               if(s.weight||(s.until&&p<s.until))halt('threshold')
@@ -94,7 +113,7 @@
                 phaseStart=elapsed
                 ms=0
                 s=plan.steps[++phaseId]
-                const drop=estimate(s.mode,0,0)?.drop||0
+                const drop=estimate(s.mode,0,0,h)?.drop||0
                 from=!s.bar?previousPower:Math.max(0,p-(s.mode==='fixed'||s.mode==='dynamic'?drop:0))
               }
             }
@@ -103,7 +122,7 @@
             target=s.bar?v:null
             if(s.mode==='fixed'||s.mode==='dynamic'){
               pressureMode=s.mode
-              const model=estimate(s.mode,v,ms)
+              const model=estimate(s.mode,v,ms,h)
               if(!model)return halt('model')
               ;({target,puckTarget,drop,flow}=model)
             }
@@ -145,6 +164,8 @@
       const d=JSON.parse(data)
       if(d.cmd==='tare')g=0
       if(d.cmd==='start'){
+        if(!Number.isInteger(d.index)||start!==null||stopAt!==null)return
+        if(d.index===9&&(d.v!==4||d.rev!==plans.rev||d.trialAck!==true||!plans.trial||Math.abs(g)>.3))return
         if(d.index===8&&(!d.calAck||Math.abs(g)>.3))return
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=0

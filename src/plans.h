@@ -2,10 +2,13 @@
 #include <ArduinoJson.h>
 #include "control.h"
 struct Plans {
+  // Include space for 8 x 8 distinct, full-length stage names on reload.
+  static constexpr size_t JsonCapacity = 26 * 1024;
   Profile items[MaxProfiles];
   // IDs 0..7 belong to user profiles. The calibration ID never changes as
   // users add or remove profiles and never takes up an editable slot.
   static constexpr int CalibrationId = 8;
+  static constexpr int TrialId = 9;
   static_assert(MaxProfiles <= CalibrationId, "reserved calibration profile ID");
   static const Profile& calibrationProfile() {
     static const Profile cal = {
@@ -19,19 +22,53 @@ struct Plans {
        {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor}}, true};
     return cal;
   }
+  static const Profile& trialProfile() {
+    static const Profile pre = {
+      "暫定 2 bar 蒸らし", 3,
+      {{"蒸らし", true,  false, 2,  8000,  0, 0, Basis::Dynamic},
+       {"休止",   false, false, 0,  5000,  0, 0, Basis::Sensor},
+       {"抽出",   true,  false, 9, 30000, 35, 0, Basis::Sensor}}, false};
+    return pre;
+  }
+  struct Trial {
+    uint32_t source = 0, maxSource = 0, loadSource = 0;
+    Hydraulics hydraulics;
+    bool valid() const {
+      return source && maxSource && loadSource && source != loadSource && maxSource != loadSource &&
+             trialProfile().allowed(hydraulics);
+    }
+  } trial;
   const Profile* byId(int id) const {
     if (id == CalibrationId) return &calibrationProfile();
+    if (id == TrialId && trial.valid()) return &trialProfile();
     return id >= 0 && id < count ? &items[id] : nullptr;
   }
   int indexOf(const Profile* p) const {
     if (p == &calibrationProfile()) return CalibrationId;
+    if (p == &trialProfile() && trial.valid()) return TrialId;
     for (int i = 0; i < count; ++i)
       if (p == &items[i]) return i;
     return -1;
   }
   Hydraulics hydraulics;
-  bool allowed(const Profile& p) const { return p.allowed(hydraulics); }
-  bool readModel(JsonVariantConst v) {
+  // Only the reserved profile can opt into the provisional model. A copied
+  // or similarly named user recipe must use the regular calibration.
+  const Hydraulics& modelFor(const Profile* p) const {
+    return p == &trialProfile() ? trial.hydraulics : hydraulics;
+  }
+  bool allowed(const Profile& p) const {
+    return &p == &trialProfile() ? trial.valid() : p.allowed(hydraulics);
+  }
+  static bool acknowledged(JsonVariantConst v) {
+    return v.is<bool>() && v.as<bool>();
+  }
+  bool startAllowed(const Profile& p, JsonVariantConst d) const {
+    if ((p.calibration || p.corrected()) && d["v"] != 4) return false;
+    if (p.calibration && !acknowledged(d["calAck"])) return false;
+    if (&p == &trialProfile() && !acknowledged(d["trialAck"])) return false;
+    return allowed(p);
+  }
+  static bool readModel(JsonVariantConst v, Hydraulics& out) {
     if (!v.is<JsonObjectConst>()) return false;
     Hydraulics h;
     const auto readNumber = [&](const char* key, float& value) {
@@ -48,7 +85,18 @@ struct Plans {
     if ((h.p1 || h.q1 || h.u1 || h.p2 || h.q2 || h.u2 || h.pMax || h.qMax) &&
         (!h.valveValid() || !(0<h.u1 && h.u1<h.u2 && h.u2<100))) return false;
     if ((h.pLoad || h.qLoad) && !h.dynamicValid()) return false;
-    hydraulics=h;
+    out=h;
+    return true;
+  }
+  bool readTrial(JsonVariantConst v) {
+    if (!v["source"].is<uint32_t>() || !v["maxSource"].is<uint32_t>() ||
+        !v["loadSource"].is<uint32_t>() || v["hydraulics"].containsKey("fixed")) return false;
+    Trial next;
+    next.source = v["source"];
+    next.maxSource = v["maxSource"];
+    next.loadSource = v["loadSource"];
+    if (!readModel(v["hydraulics"], next.hydraulics) || !next.valid()) return false;
+    trial = next;
     return true;
   }
   int count = 0;
@@ -56,6 +104,7 @@ struct Plans {
   uint32_t rev = 1;
   void defaults() {
     hydraulics = Hydraulics{};
+    trial = Trial{};
     count = 4;
     items[0] = Profile{"クラシック 9 bar", 1, {{"抽出", true, false, 9, 30000, 0, 0, Basis::Sensor}}, false};
     items[1] = Profile{"プリインフュージョン",
@@ -117,7 +166,10 @@ struct Plans {
         !doc["rev"].is<uint32_t>())
       return false;
     hydraulics = Hydraulics{};
-    if (doc.containsKey("hydraulics") && !readModel(doc["hydraulics"])) return false;
+    if (doc.containsKey("hydraulics") && !readModel(doc["hydraulics"], hydraulics)) return false;
+    // Ignore an invalid optional trial without losing unrelated plans.
+    trial = Trial{};
+    if (doc.containsKey("trial")) readTrial(doc["trial"]);
     drip = doc["drip"] | 1.5f;
     if (!(drip >= 0 && drip <= 10)) return false;
     kp = doc["kp"];
@@ -150,13 +202,23 @@ struct Plans {
       j["weight"] = s.weight;
     }
   }
+  static void writeModel(JsonObject h, const Hydraulics& model) {
+    h["p1"]=model.p1; h["q1"]=model.q1; h["u1"]=model.u1;
+    h["p2"]=model.p2; h["q2"]=model.q2; h["u2"]=model.u2;
+    h["pMax"]=model.pMax; h["qMax"]=model.qMax;
+    h["pLoad"]=model.pLoad; h["qLoad"]=model.qLoad;
+  }
   void write(JsonDocument& doc) const {
     auto h=doc.createNestedObject("hydraulics");
     h["fixed"]=hydraulics.fixed;
-    h["p1"]=hydraulics.p1; h["q1"]=hydraulics.q1; h["u1"]=hydraulics.u1;
-    h["p2"]=hydraulics.p2; h["q2"]=hydraulics.q2; h["u2"]=hydraulics.u2;
-    h["pMax"]=hydraulics.pMax; h["qMax"]=hydraulics.qMax;
-    h["pLoad"]=hydraulics.pLoad; h["qLoad"]=hydraulics.qLoad;
+    writeModel(h, hydraulics);
+    if (trial.valid()) {
+      auto v = doc.createNestedObject("trial");
+      v["source"] = trial.source;
+      v["maxSource"] = trial.maxSource;
+      v["loadSource"] = trial.loadSource;
+      writeModel(v.createNestedObject("hydraulics"), trial.hydraulics);
+    }
     doc["drip"] = drip;
     doc["kp"] = kp;
     doc["ki"] = ki;
@@ -167,11 +229,17 @@ struct Plans {
   void writeResponse(JsonDocument& doc) const {
     write(doc);
     writeProfile(doc.createNestedObject("calibrationProfile"), calibrationProfile());
+    if (trial.valid()) writeProfile(doc.createNestedObject("trialProfile"), trialProfile());
   }
   bool change(JsonVariantConst d) {
     if (!d["rev"].is<uint32_t>() || d["rev"] != rev) return false;
-    if (d["op"] == "hydraulics") {
-      if (!readModel(d["hydraulics"])) return false;
+    if (d["op"] == "saveTrial") {
+      if (d["v"] != 4 || !acknowledged(d["trialAck"]) || !readTrial(d["trial"])) return false;
+    } else if (d["op"] == "clearTrial") {
+      if (d["v"] != 4) return false;
+      trial = Trial{};
+    } else if (d["op"] == "hydraulics") {
+      if (!readModel(d["hydraulics"], hydraulics)) return false;
     } else if (d["op"] == "gains") {
       if (!range(d["kp"], 0, 30) || !range(d["ki"], 0, 20)) return false;
       if (!range(d["drip"], 0, 10)) return false;
