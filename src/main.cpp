@@ -233,7 +233,9 @@ float readSensor() {
   float v = adc.computeVolts((int16_t)data);
   return v >= .25f && v <= 4.75f ? v : NAN;
 }
+#include "maintenance.h"
 StartState startState(uint32_t now, int freq) {
+  if (updating() || home::changing) return StartState::Busy;
   return checkStart(logbook.held(),pump.running(),shot.active,filter.count,
                     now-lastMs,raw,pressure,freq);
 }
@@ -253,6 +255,9 @@ void process(float volts) {
     raw = (volts - zero) * 4;
     dimmer::Status z;
     int freq = dimmer::hz(&z);
+    quiet.sample(now,z.raw);
+    msg["otaQuiet"] = quiet.ready(now,z.raw);
+    msg["updating"] = updating();
     msg["zInit"] = dimmer::initialized;
     msg["zTest"] = dimmer::replayOK;
     msg["zRaw"] = z.raw;
@@ -340,9 +345,6 @@ void process(float volts) {
     if (n < sizeof buf) live.textAll(buf, n);
   }
 }
-bool local(Request* r) {
-  return r->host() == "192.168.4.1" && r->header("Origin") == "http://192.168.4.1";
-}
 void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void* arg, uint8_t* data,
               size_t n) {
   uint32_t id = c->id();
@@ -369,6 +371,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
       token = esp_random();
     return;
   }
+  if (updating() || home::changing || c->status()!=WS_CONNECTED) return;
   if (!d["t"].is<uint32_t>() || now - d["t"].as<uint32_t>() > 1000 || !d["token"].is<uint32_t>() ||
       d["token"] != token)
     return;
@@ -419,9 +422,12 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
   }
 }
 void routes() {
+  homeRoutes();
+  server.on("/ota",HTTP_POST,otaDone,nullptr,otaBody);
   live.setFilter(local);
   live.onEvent(onSocket);
   server.on("/dot", HTTP_GET, [](Request* r) {
+    if (!authorized(r)) return r->send(403);
     scale::Status link;
     auto d = scale::get(&link);
     StaticJsonDocument<768> info;
@@ -447,6 +453,7 @@ void routes() {
     r->send(out);
   });
   server.on("/plans", HTTP_GET, [](Request* r) {
+    if (!authorized(r)) return r->send(403);
     DynamicJsonDocument doc(Plans::JsonCapacity);
     {
       Lock lock;
@@ -463,7 +470,7 @@ void routes() {
     DynamicJsonDocument doc(4096);
     if (deserializeJson(doc, r->getParam("change", true)->value())) return r->send(400);
     Lock lock;
-    if (!mounted || pump.running() || shot.active) return r->send(409);
+    if (!mounted || updating() || pump.running() || shot.active) return r->send(409);
     static Plans next;
     next = plans;
     // An old editor would silently strip mode and calibration on a save.
@@ -478,6 +485,11 @@ void routes() {
   });
   server.addHandler(&live);
   server.on("/", HTTP_GET, [](Request* r) {
+    if (!authorized(r)) {
+      Lock lock;
+      if (home::onLan(r)) return pairingPage(r,200);
+      return r->send(403);
+    }
     auto response =
         r->beginResponse(200, "text/html; charset=utf-8", (const uint8_t*)PAGE, sizeof(PAGE) - 1);
     response->addHeader("Cache-Control", "no-store");
@@ -485,6 +497,7 @@ void routes() {
     r->send(response);
   });
   server.on("/storage", HTTP_GET, [](Request* r){
+    if (!authorized(r)) return r->send(403);
     Lock lock;
     if(pump.running() || shot.active) return r->send(409);
     auto out=r->beginResponseStream("application/json");
@@ -511,6 +524,7 @@ void routes() {
     r->send(out);
   });
   server.on("/recover",HTTP_GET,[](Request* r){
+    if (!authorized(r)) return r->send(403);
     if(!r->hasParam("id")) return r->send(400);
     String arg=r->getParam("id")->value();
     uint32_t id=strtoul(arg.c_str(),nullptr,10);
@@ -524,6 +538,7 @@ void routes() {
     r->send(out);
   });
   server.on("/unsaved",HTTP_GET,[](Request* r){
+    if (!authorized(r)) return r->send(403);
     Lock lock;
     if(!logbook.held() || !r->hasParam("key") ||
         r->getParam("key")->value()!=String(logbook.key)) return r->send(409);
@@ -543,7 +558,7 @@ void routes() {
   server.on("/unsaved",HTTP_POST,[](Request* r){
     if(!local(r) || !r->hasParam("key",true) || !r->hasParam("action",true)) return r->send(403);
     Lock lock;
-    if(!logbook.held() || pump.running() || shot.active ||
+    if(updating() || !logbook.held() || pump.running() || shot.active ||
         r->getParam("key",true)->value()!=String(logbook.key)) return r->send(409);
     String action=r->getParam("action",true)->value();
     if(action=="retry") {
@@ -556,6 +571,7 @@ void routes() {
     r->send(204);
   });
   server.on("/shots", HTTP_GET, [](Request* r) {
+    if (!authorized(r)) return r->send(403);
     if (!mounted) return r->send(503);
     auto out = r->beginResponseStream("application/json");
     out->addHeader("Cache-Control", "no-store");
@@ -568,6 +584,7 @@ void routes() {
     r->send(out);
   });
   server.on("/shot", HTTP_GET | HTTP_DELETE, [](Request* r) {
+    if (!authorized(r)) return r->send(403);
     if (!mounted || !r->hasParam("id")) return r->send(400);
     String arg = r->getParam("id")->value();
     uint32_t id = strtoul(arg.c_str(), nullptr, 10);
@@ -576,7 +593,7 @@ void routes() {
     if (!SPIFFS.exists(path)) return r->send(404);
     if (r->method() == HTTP_DELETE) {
       Lock lock;
-      if (!local(r) || pump.running() || shot.active) return r->send(409);
+      if (!home::origin(r) || updating() || pump.running() || shot.active) return r->send(409);
       return r->send(SPIFFS.remove(path) ? 204 : 500);
     }
     r->send(SPIFFS, path, "application/json");
@@ -584,7 +601,7 @@ void routes() {
   server.on("/zero", HTTP_POST, [](Request* r) {
     if (!local(r)) return r->send(403);
     Lock lock;
-    if (!mounted || pump.running() || shot.active || filter.count < 5 || millis() - lastMs >= 100 ||
+    if (!mounted || updating() || pump.running() || shot.active || filter.count < 5 || millis() - lastMs >= 100 ||
         !isfinite(raw) || !isfinite(pressure) || raw >= .5f || pressure >= .5f ||
         filter.average < .38f || filter.average > .62f)
       return r->send(409);
@@ -593,12 +610,12 @@ void routes() {
     r->send(ok ? 204 : 500);
   });
   server.on("/password", HTTP_POST, [](Request* r) {
-    if (!local(r)) return r->send(403);
+    if (!home::origin(r) || !home::apClient(r)) return r->send(403);
     if (!r->hasParam("key", true)) return r->send(400);
     String key = r->getParam("key", true)->value();
     if (!validPassword(key)) return r->send(400);
     Lock lock;
-    if (!mounted || pump.running() || shot.active) return r->send(409);
+    if (!mounted || updating() || pump.running() || shot.active) return r->send(409);
     r->send(saveSettings(zero, key) ? 204 : 500);
   });
   server.begin();
@@ -614,8 +631,7 @@ void setup() {
   Wire.begin(8, 9);
   Wire.setTimeOut(15);
   adc.begin(0x48, &Wire);
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP("espresso", password.c_str());
+  home::begin(mounted,password);
   token = esp_random();
   routes();
   if (xTaskCreatePinnedToCore(scale::task, "timemore", 7168, nullptr, 1, nullptr, 0) != pdPASS)
@@ -627,6 +643,7 @@ void loop() {
   if (millis() - last >= 50) {
     last = millis();
     process(readSensor());
+    maintenanceLoop();
   }
   if (millis() - cleaned >= 1000) {
     live.cleanupClients();

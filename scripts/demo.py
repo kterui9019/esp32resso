@@ -18,12 +18,12 @@ def generate():
         ('<header>', '<div style="font-size:12px;color:#ffca89;text-align:center;padding-top:7px">'
          'オフラインデモ　履歴・計測値はシミュレーションです</div><header>'),
         ("let screen='brew',preview=false", "let screen='brew',preview=true"),
+        ("const networkEnabled=true", "const networkEnabled=false"),
         ("const mode=index??+$('mode').value", "const mode=index??(!cfg?0:+$('mode').value)"),
         ("$('download').href=url;", "$('download').href=URL.createObjectURL(new Blob([JSON.stringify(data)],"
          "{type:'application/json'}));"),
         ("\nconnect()\n", """
-$('key').disabled=true;$('form').querySelector('button').disabled=true
-$('form').querySelector('p').textContent='デモではWi-Fi設定を変更できません。'
+$('network').hidden=true
 $('zero').onclick=()=>alert('デモではゼロ点校正を行いません。')
 connect()
 """),

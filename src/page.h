@@ -112,6 +112,17 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 #trialSaved,#trialOffer{border-left:3px solid var(--orange);padding:3px 12px 10px;margin:12px 0;background:#222a30}
 #saveTrial,#openTrial{color:#b5edff;background:#1a3344;border-color:#345168}
 #saveTrial{width:100%}
+#network h3{font-size:15px;margin:20px 0 7px;color:var(--blue)}
+#network .grid button,#network .row button{padding:8px;font-size:14px}
+#network a{display:inline-block;color:var(--blue);max-width:100%;overflow-wrap:anywhere}
+#netCode{font:14px monospace;user-select:all}
+#netStatus{white-space:pre-line}
+#netRefresh{flex:none}
+#updateAckLabel{display:flex;align-items:center;gap:9px;color:var(--orange);margin:10px 0}
+#updateAck{flex:none;width:22px;margin:0}
+#updateStart,#updateProgress,#homeJoin{width:100%}
+#updateStart:enabled,#homeJoin:enabled{background:var(--orange);color:#24170b}
+#updateProgress{accent-color:var(--green)}
 </style>
 <main>
 <header><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 13h17v4a8.5 8.5 0 0 1-17 0zM20 14h2a3.5 3.5 0 0 1 0 7h-2M7 9l3-5 3 5 3-6"/></svg><strong>ECP3220J</strong><small>DOT v4.0</small><span id="state">接続中…</span><small id="sync">Z-C —</small></header>
@@ -258,10 +269,43 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <p>DOT を g 表示にして他のアプリから切断してください。重量停止は、カップを載せて風袋引き後に使用します。</p>
 <div class="row"><small>無負荷・残圧なしで実行</small><button id="zero">ゼロ点校正</button></div>
 <p id="notice" role="status"></p></fieldset></details>
-<details><summary>Wi-Fi 設定</summary>
+<details id="network"><summary>Wi-Fi とファームウェア更新</summary>
+<div class="row"><p id="netStatus" role="status">接続先を確認しています</p><button id="netRefresh">再確認</button></div>
+<div id="netLinks" hidden><p>スマホを自宅 Wi-Fi に接続して開いてください。名前で開けないときは IP アドレスを使えます。</p>
+<a id="netHost" href="http://espresso.local/" rel="noreferrer">espresso.local</a>
+<a id="netAddress" rel="noreferrer"></a></div>
+<p id="netHelp" hidden>Wi-Fi の変更や接続コードの確認は、本体の Wi-Fi「espresso」に接続し 192.168.4.1 を開いてください。</p>
+<div id="apControls" hidden>
+<fieldset id="apJoin" disabled>
+<h3>自宅 Wi-Fi に接続</h3>
+<p>2.4 GHz の WPA2 に対応。通信は HTTP です。信頼できるネットワークでのみ使い、外部には公開しないでください。</p>
+<form id="join" autocomplete="off">
+<label>ネットワーク名（SSID、32 バイトまで）<input id="homeSsid" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
+<label>自宅 Wi-Fi のパスワード<input id="homeKey" type="password" required minlength="8" maxlength="63" autocomplete="new-password" placeholder="半角英数字・記号 8〜63 文字"></label>
+<button id="homeJoin">保存して接続</button></form>
+<p>本体の Wi-Fi「espresso」は接続先を変更したあとも使えます。</p>
+<div id="netManage" class="grid" hidden><button id="showCode">接続コードを表示</button><button id="netForget">自宅設定を削除</button></div>
+</fieldset>
+<div id="pairBox" hidden>
+<p class="gold">自宅 Wi-Fi で初めて開くときの接続コードです。切り替える前にコピーし、他人と共有しないでください。</p>
+<input id="netCode" readonly aria-label="接続コード" autocomplete="off">
+<div class="grid"><button id="copyCode">コードをコピー</button><button id="hideCode">隠す</button></div></div>
+<p id="netMsg" class="gold" role="status"></p>
+<fieldset id="apPassword" disabled>
+<h3>本体の Wi-Fi「espresso」</h3>
 <form id="form"><p>espresso の新しいパスワードは次回起動時から有効です。</p>
-<label>半角英数字・記号 8〜63文字<input id="key" type="password" required minlength="8" maxlength="63" pattern="[ -~]{8,63}"></label>
-<button>保存</button></form></details>
+<label>半角英数字・記号 8〜63文字<input id="key" type="password" required minlength="8" maxlength="63" autocomplete="new-password" pattern="[ -~]{8,63}"></label>
+<button>保存</button></form></fieldset></div>
+<h3>ファームウェア更新（OTA）</h3>
+<p id="buildInfo"></p>
+<p>リリースから「-OTA.bin」で終わるファイルを取得してください。「-0x0.bin」は USB 書き込み専用です。</p>
+<a href="https://github.com/kterui9019/esp32resso/releases/latest" target="_blank" rel="noopener noreferrer">最新リリースを開く ↗</a>
+<fieldset id="updateFields" disabled>
+<label>更新ファイル<input id="updateFile" type="file" accept=".bin"></label>
+<label id="updateAckLabel"><input id="updateAck" type="checkbox">マシンの AC プラグを抜きました。再起動が終わるまで ESP32 の USB 給電を維持します。</label>
+<button id="updateStart" disabled>更新して再起動</button></fieldset>
+<progress id="updateProgress" aria-label="送信の進み具合" value="0" max="100" hidden></progress>
+<p id="updateWhy"></p><p id="updateMsg" role="status" class="gold"></p></details>
 </div>
 <footer>
 <p id="status" role="alert"></p><p id="reason" role="status"></p>
@@ -273,6 +317,7 @@ const $=id=>document.getElementById(id)
 let points=[],stored=[],lastId,selected,lastUpdate=0
 let screen='brew',preview=false,trace=[],holdUntil=0,phaseKey='',plotStamp=0
 function go(name){
+  if(name!=='settings')$('network').open=false
   if(name!=='brew')$('trialAck').checked=$('calAck').checked=false
   if(name==='recipes'&&screen!==name&&!dirty&&cfg?.profiles[+$('mode').value]&&$('editPick').value!==$('mode').value){
     $('editPick').value=$('mode').value;edit()
@@ -476,13 +521,6 @@ $('zero').onclick=async()=>{
   try{await api('/zero',{method:'POST'});$('notice').textContent='ゼロ点を保存しました'}
   catch(e){$('notice').textContent='校正できません。無負荷でセンサーの接続と出力を確認してください。'}
 }
-$('form').onsubmit=async e=>{
-  e.preventDefault()
-  try{
-    await api('/password',{method:'POST',body:new URLSearchParams({key:$('key').value})})
-    $('key').value='';alert('保存しました。次の起動から有効です。')
-  }catch(e){alert(e.message)}
-}
 let cfg,ws,me=0,frame,requested=0
 const reasons={dry:'通水を確認できず最大出力の前に停止',model:'補正値または上限を確認してください',calibration:'校正の圧力・重量上限で停止',partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'ゼロクロス異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止',
   scaleLost:'DOT 切断で停止',scaleUnit:'DOT の g 表示を確認できず停止',
@@ -509,6 +547,199 @@ $('diagnose').ontoggle=()=>{if($('diagnose').open)diagnose()}
 $('refreshDot').onclick=diagnose
 $('useGram').onclick=()=>send('grams')
 const fresh=()=>frame&&ws?.readyState===1&&Date.now()-lastUpdate<800
+const networkEnabled=true
+let netInfo=null,netBusy=false,netPoll=0,netGeneration=0,uploading=false
+function netBlocked(){
+  if(!networkEnabled||!fresh())return '本体の接続待ち'
+  if(requested||frame.owner||frame.rec||frame.post||frame.held)return '抽出・履歴の保存が完了してから操作してください。'
+  if(uploading||(frame.updating??netInfo?.updating))return 'ファームウェア更新中'
+  if(!netInfo||netBusy)return '接続先を確認しています'
+  return ''
+}
+function updateBlocked(){
+  return netBlocked()||(frame.hz!==0||frame.otaQuiet!==true?'マシンの AC プラグを抜き、USB 給電だけで1秒以上待ってください。':
+    !Number.isFinite(frame.p)||!Number.isFinite(frame.instant)||frame.p>=1||frame.instant>=1?'圧力センサーと残圧を確認してください。':'')
+}
+function networkButtons(){
+  if(!$('network').open)return
+  // Changing radio channels may temporarily drop the AP. Keep copy/hide available.
+  $('apJoin').disabled=$('apPassword').disabled=!netInfo?.ap||!!netBlocked()
+  $('netRefresh').disabled=netBusy||uploading
+  const why=updateBlocked()
+  $('updateFields').disabled=!!why
+  if(why&&!netBusy&&!uploading)$('updateAck').checked=false
+  $('updateStart').disabled=!!why||!$('updateAck').checked||!$('updateFile').files.length
+  if($('updateWhy').textContent!==why)$('updateWhy').textContent=why
+}
+function hideCode(){
+  $('netCode').value=''
+  $('pairBox').hidden=true
+}
+function clearNetwork(){
+  clearTimeout(netPoll)
+  ++netGeneration
+  hideCode()
+  $('join').reset()
+  $('key').value=$('netMsg').textContent=''
+  $('updateAck').checked=false
+  if(!uploading)$('updateFile').value=''
+}
+async function readNetwork(retries=0){
+  if(!networkEnabled||netBusy||uploading||!$('network').open)return
+  clearTimeout(netPoll)
+  netBusy=true;networkButtons()
+  try{
+    const r=await fetch('/network',{cache:'no-store'})
+    if(!r.ok)throw Error()
+    netInfo=await r.json()
+    const {ap,connected,configured,ip,mdns,build}=netInfo
+    $('apControls').hidden=!ap
+    $('netHelp').hidden=ap
+    $('netManage').hidden=!configured
+    if(!ap||!configured)hideCode()
+    $('netStatus').textContent=(ap?'本体に直接接続':'自宅 Wi-Fi 経由')+'\n自宅 Wi-Fi　'+(connected?'接続済み':configured?'未接続':'未設定')
+    $('netLinks').hidden=!connected
+    $('netHost').hidden=!mdns
+    $('netAddress').hidden=!connected||!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)
+    if(!$('netAddress').hidden){
+      $('netAddress').href='http://'+ip+'/'
+      $('netAddress').textContent=ip
+    }
+    $('buildInfo').textContent='現在のビルド　'+build
+  }catch{
+    netInfo=null
+    $('netStatus').textContent='接続を確認し、画面を再読み込みしてログインし直してください。'
+  }finally{
+    netBusy=false;networkButtons()
+    if(retries>0&&$('network').open&&!netInfo?.connected)netPoll=setTimeout(()=>readNetwork(retries-1),3000)
+  }
+}
+$('network').ontoggle=()=>{
+  if($('network').open)readNetwork()
+  else clearNetwork()
+}
+addEventListener('pagehide',clearNetwork)
+$('netRefresh').onclick=()=>readNetwork()
+$('hideCode').onclick=hideCode
+$('copyCode').onclick=async()=>{
+  const value=$('netCode').value
+  if(!value)return
+  $('netCode').select()
+  try{
+    if(navigator.clipboard)await navigator.clipboard.writeText(value)
+    else if(!document.execCommand('copy'))throw Error()
+    $('netMsg').textContent='コードをコピーしました。'
+  }catch{$('netMsg').textContent='コードを長押ししてコピーしてください。'}
+}
+async function networkPost(path,params){
+  if(!netInfo?.ap||netBlocked())return
+  const generation=netGeneration,forget=!!params.forget
+  if(forget&&!confirm('自宅 Wi-Fi の設定と接続コードを本体から削除しますか？'))return
+  if(path==='/network'&&!forget&&netInfo.configured&&!confirm('自宅 Wi-Fi の設定を変更しますか？ 接続コードをもう一度確認してください。'))return
+  clearTimeout(netPoll);hideCode()
+  netBusy=true;networkButtons()
+  $('netMsg').textContent='処理中…'
+  try{
+    const response=await fetch(path,{method:'POST',body:new URLSearchParams(params),cache:'no-store'})
+    if(!response.ok)throw Error()
+    if(generation!==netGeneration)return
+    if(path==='/password')$('netMsg').textContent='本体のパスワードを保存しました。次回の起動から有効です。'
+    else if(forget)$('netMsg').textContent='自宅 Wi-Fi の設定を削除しました。'
+    else{
+      const {code}=await response.json()
+      if(generation!==netGeneration)return
+      if(!/^[a-f0-9]{32}$/i.test(code))throw Error()
+      $('netCode').value=code
+      $('pairBox').hidden=false
+      $('netMsg').textContent='自宅 Wi-Fi の接続状況は上の「再確認」で確認できます。'
+      $('pairBox').scrollIntoView({block:'center'})
+    }
+  }catch{
+    $('netMsg').textContent='操作を確認できません。「espresso」に接続して再確認してください。'
+  }finally{
+    $('join').reset();$('key').value=''
+    netBusy=false;networkButtons()
+    if(path==='/network')netPoll=setTimeout(()=>readNetwork(forget?0:6),1500)
+  }
+}
+$('form').onsubmit=e=>{e.preventDefault();networkPost('/password',{key:$('key').value})}
+$('showCode').onclick=()=>networkPost('/pairing',{})
+$('netForget').onclick=()=>networkPost('/network',{forget:'1'})
+$('join').onsubmit=e=>{
+  e.preventDefault()
+  const ssid=$('homeSsid').value,key=$('homeKey').value
+  if(!ssid||new TextEncoder().encode(ssid).length>32||!/^[ -~]{8,63}$/.test(key)){
+    $('netMsg').textContent='SSID は32バイト以内、パスワードは半角英数字・記号で8〜63文字です。'
+    return
+  }
+  networkPost('/network',{ssid,key})
+}
+$('updateFile').onchange=()=>{
+  $('updateAck').checked=false
+  $('updateMsg').textContent=''
+  $('updateProgress').hidden=true
+  networkButtons()
+}
+$('updateAck').onchange=networkButtons
+function upload(file){
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest()
+    xhr.open('POST','/ota')
+    xhr.setRequestHeader('Content-Type','application/octet-stream')
+    xhr.setRequestHeader('X-Espresso-Update','1')
+    xhr.timeout=180000
+    xhr.upload.onprogress=e=>{
+      if(!e.lengthComputable)return
+      const pc=Math.floor(e.loaded*100/e.total)
+      $('updateProgress').value=pc
+      $('updateMsg').textContent=pc===100?'本体で検証中…':'送信中　'+pc+' %'
+    }
+    xhr.onerror=xhr.onabort=xhr.ontimeout=()=>reject(Error('通信が途切れました。再接続後に本体のビルドを確認してください。'))
+    xhr.onload=()=>{
+      if(xhr.status===200)return resolve()
+      const why={403:'ログインと更新権限を確認してください。',409:'抽出や記録、AC 電源など、更新条件を確認してください。',422:'ファイルが無効です。公式リリースから再取得してください。',503:'本体が書き込めませんでした。'}
+      reject(Error(why[xhr.status]||'更新を確認できません。本体のビルドを確認してください。'))
+    }
+    xhr.send(file)
+  })
+}
+async function waitForRestart(tries=12){
+  if(!tries){
+    $('updateMsg').textContent='本体に再接続して画面を再読み込みし、設定でビルドを確認してください。'
+    return
+  }
+  try{
+    const r=await fetch('/network',{cache:'no-store'})
+    if(r.ok&&(await r.json()).updating)return setTimeout(()=>waitForRestart(tries-1),2500)
+    if(r.ok||r.status===401||r.status===403)return location.reload()
+  }catch{}
+  $('updateMsg').textContent='本体の再接続待ちです。接続後に画面が戻らない場合は再読み込みしてください。'
+  setTimeout(()=>waitForRestart(tries-1),3500)
+}
+$('updateStart').onclick=async()=>{
+  if($('updateStart').disabled||updateBlocked())return
+  const file=$('updateFile').files[0]
+  if(!file||!$('updateAck').checked)return
+  const msg=$('updateMsg')
+  try{
+    const header=await file.slice(0,52).arrayBuffer()
+    if(header.byteLength!==52||new TextDecoder().decode(header.slice(0,16))!=='ECP3220J-DOT-OTA'||
+       file.size<=52||file.size>0x330000+52||new DataView(header).getUint32(16,true)!==file.size-52)
+      throw Error('更新専用の -OTA.bin を選んでください。')
+    if(updateBlocked()||!$('updateAck').checked||$('updateFile').files[0]!==file)return
+    uploading=true;render()
+    msg.textContent='送信を開始します。画面を閉じないでください。'
+    $('updateProgress').hidden=false;$('updateProgress').value=0
+    await upload(file)
+    msg.textContent='書き込み完了。再起動後、設定でビルドを確認してください。'
+    setTimeout(waitForRestart,5000)
+  }catch(e){
+    uploading=false
+    $('updateAck').checked=false
+    $('updateProgress').hidden=true
+    msg.textContent=e.message;render()
+  }
+}
 // The analyzer is shared with host tests. Keep its source in scripts/valve-analysis.js.
 // BEGIN ANALYZER
 // Archive samples are [elapsed ms, upstream bar, output %, scale g].
@@ -1286,6 +1517,7 @@ function dashboard(f,run,own,manual,p,w){
 }
 function render(){
   const f=frame||{},own=f.owner===me&&me!==0,run=!!f.owner,manual=$('mode').value==='-1'
+  networkButtons()
   const p=current(),w=p?.steps.at(-1).weight||0
   const isTrial=+$('mode').value===trialId
   const issue=isTrial&&!cfg?.trial?'暫定値がありません':stepIssue(p?.steps,isTrial?cfg.trial.hydraulics:cfg?.hydraulics)
@@ -1293,7 +1525,7 @@ function render(){
   const blocked=f.startState==='pressure'
   const pressureReason='圧力待ち　'+(f.instant>=1&&f.p>=1?'瞬時値・平均値':f.instant>=1?'瞬時値':'平均値')+'が1.00 bar以上'
   $('zero').disabled=!fresh()||run||!!f.rec||blocked||f.instant>=.5||f.p>=.5||f.startState==='samples'||f.p==null||f.instant==null
-  let problem=!fresh()?'接続待ち':f.held?'未保存の履歴を確認してください':!f.zInit||!f.zTest?'Z-C 初期化エラー':f.p==null||f.startState==='sensor'?'圧力センサーを確認してください':
+  let problem=uploading||f.updating?'ファームウェア更新中':!fresh()?'接続待ち':f.held?'未保存の履歴を確認してください':!f.zInit||!f.zTest?'Z-C 初期化エラー':f.p==null||f.startState==='sensor'?'圧力センサーを確認してください':
     f.post?'停止後の記録を保存中':f.startState==='samples'?'圧力測定の安定待ち':blocked?pressureReason+(!f.hz?' · ゼロクロス信号待ち':''):!f.hz?'ゼロクロス信号待ち':!cfg||cfg.rev!==f.rev?'設定を読み込み中':
     f.rec?'記録中':!f.ready?'残圧または測定の安定待ち':issue?issue:(w||p?.calibration)&&(f.ble!=='ok'||f.g==null||Math.abs(f.g)>.3)?'DOT 接続後、風袋引きしてください':manual&&!+$('speed').value?'設定出力を選んでください':''
   if(!problem&&p?.calibration&&!$('calAck').checked)problem='空流しの準備を確認してください'
