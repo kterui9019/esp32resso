@@ -125,7 +125,7 @@ void loadPlans() {
   const char* path = SPIFFS.exists("/plans4.json") ? "/plans4.json" :
                      SPIFFS.exists("/plans.json") ? "/plans.json" : "/plans.bak";
   if (!SPIFFS.exists(path)) return;
-  DynamicJsonDocument doc(24000);
+  DynamicJsonDocument doc(Plans::JsonCapacity);
   File f = SPIFFS.open(path, "r");
   if (!f || deserializeJson(doc, f) || !plans.read(doc.as<JsonVariantConst>())) {
     plans.kp = 8;
@@ -136,7 +136,7 @@ void loadPlans() {
   }
 }
 bool savePlans(const Plans& next) {
-  DynamicJsonDocument doc(24000);
+  DynamicJsonDocument doc(Plans::JsonCapacity);
   next.write(doc);
   if (doc.overflowed()) return false;
   File f = SPIFFS.open("/plans4.tmp", "w");
@@ -393,8 +393,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     if ((!selected && i != -1) || power < 0 || power > 100 || (!selected && !power)) return;
     if (selected) {
       const auto& p = *selected;
-      if (p.calibration && (!d["calAck"].is<bool>() || !d["calAck"].as<bool>())) return;
-      if (!plans.allowed(p) || ((p.calibration || p.corrected()) && d["v"] != 4)) return;
+      if (!plans.startAllowed(p, d.as<JsonVariantConst>())) return;
       float goal = p.steps[p.count - 1].weight;
       auto reading = scale::get();
       float w = reading.weight(millis());
@@ -407,7 +406,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.correction = plans.drip;
     pump.kp = plans.kp;
     pump.ki = plans.ki;
-    pump.hydraulics = plans.hydraulics;
+    pump.hydraulics = plans.modelFor(selected);
     pump.begin(id, now, selected, power, pressure);
     if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
@@ -448,7 +447,7 @@ void routes() {
     r->send(out);
   });
   server.on("/plans", HTTP_GET, [](Request* r) {
-    DynamicJsonDocument doc(24000);
+    DynamicJsonDocument doc(Plans::JsonCapacity);
     {
       Lock lock;
       plans.writeResponse(doc);

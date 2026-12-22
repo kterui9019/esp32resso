@@ -281,7 +281,7 @@ function analyzeLoad(samples) {
   return measurePlateau(run.full.filter(s => s[0] >= run.end - 4150))
 }
 
-// Preview only. A stable cup flow cannot establish that the bypass is closed.
+// Provisional only. Stable cup flow cannot establish that the bypass is closed.
 // End at the last 100% sample even if a different window would fit better.
 function analyzeLoadTrial(samples) {
   const run = fullLoadInterval(samples)

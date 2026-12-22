@@ -82,7 +82,7 @@ function createTrialPanel(fetchShot) {
   function show(h,id,data,point,ids){
     clear()
     model={...h,fixed:h.fixed||Math.round(h.p1*100)/100}
-    get('Source').textContent='負荷 #'+id+'　'+fmt(point.startMs/1000)+'〜'+fmt(point.endMs/1000)+' 秒。戻り流は未確認です。設定には反映されません。'
+    get('Source').textContent='負荷 #'+id+'　'+fmt(point.startMs/1000)+'〜'+fmt(point.endMs/1000)+' 秒。戻り流は未確認です。比較操作では校正値は変わりません。'
     get('Pressure').textContent=fmt(point.p)+' bar'
     get('Flow').textContent=fmt(point.q,4)+' g/s'
     get('Spread').textContent='圧力の標準偏差 '+fmt(point.sd,3)+' bar。カップに出た流量を使った暫定値です。'
