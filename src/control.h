@@ -4,12 +4,15 @@
 #include "hydraulics.h"
 #include "dot.h"
 
-enum class Basis : uint8_t { Sensor, Fixed, Dynamic };
+enum class Basis : uint8_t { Sensor, Fixed, Dynamic, Trial };
 inline const char* modeName(Basis m) {
+  if (m == Basis::Trial) return "trial";
   return m == Basis::Dynamic ? "dynamic" : m == Basis::Fixed ? "fixed" : "sensor";
 }
+inline bool flowCorrected(Basis m) { return m == Basis::Dynamic || m == Basis::Trial; }
 
 constexpr int MaxStages = 8, MaxProfiles = 8;
+constexpr float MaxExtendedPuck = 9.f;
 struct Stage {
   char name[49];
   bool pressure, ramp;
@@ -18,29 +21,45 @@ struct Stage {
   float weight;
   float until;  // >0: advance on rising threshold, stop on timeout (always upstream bar)
   Basis mode;
+  bool extended;  // Explicit per-stage request beyond the calibrated range. Omitted aggregate fields are false.
 };
 struct Profile {
   char name[65];
   int count;
   Stage steps[MaxStages];
   bool calibration;
+  // Only the immutable built-in load run is a measurement. A normal recipe
+  // with the same name or command remains an ordinary recipe.
+  static const Profile& loadProfile() {
+    static const Profile load = {
+      "負荷測定", 1, {{"負荷測定", false, false, 100, 20000, 0, 0, Basis::Sensor, false}}, false};
+    return load;
+  }
+  bool measurement() const { return calibration || this == &loadProfile(); }
   bool corrected() const {
     for(int i=0; i<count; ++i) if(steps[i].mode!=Basis::Sensor) return true;
     return false;
   }
-  bool allowed(const Hydraulics& h) const {
+  bool usesTrial() const {
+    for(int i=0; i<count; ++i) if(steps[i].mode==Basis::Trial) return true;
+    return false;
+  }
+  bool allowed(const Hydraulics& h, const Hydraulics* trial=nullptr) const {
     if(count<1 || count>MaxStages || (calibration && count!=7)) return false;
     for(int i=0; i<count; ++i) {
       const Stage& s=steps[i];
+      if(s.extended && (s.mode==Basis::Sensor || s.target>MaxExtendedPuck)) return false;
       if(calibration && (s.mode!=Basis::Sensor || s.pressure!=(i!=6) || s.ramp ||
           s.duration!=8000 || s.weight!=0 || s.until!=0 ||
           s.target!=(i==6 ? 100.f : 4.f+.5f*i))) return false;
       if(s.mode==Basis::Sensor) continue;
       if(!s.pressure || !(s.target>=.1f)) return false;
       if(s.mode==Basis::Fixed) {
-        if(!h.fixedValid() || s.target+h.fixed>13) return false;
-      } else if(s.mode==Basis::Dynamic) {
-        if(!h.dynamicValid() || s.target+h.pMax>h.pLoad) return false;
+        if(!h.fixedValid() || (!s.extended && s.target+h.fixed>13)) return false;
+      } else if(flowCorrected(s.mode)) {
+        const auto* model = s.mode==Basis::Trial ? trial : &h;
+        if(!model || !model->dynamicValid() ||
+           (!s.extended && !model->withinLoad(s.target+model->pMax))) return false;
       } else return false;
     }
     return true;
@@ -59,13 +78,17 @@ struct Controller {
   bool weightSuspect = false;
   float kp = 8, ki = 3, manual = 0, integral = 0, from = 0, target = 0;
   int output = 0;
-  Hydraulics hydraulics;
+  Hydraulics hydraulics, trialHydraulics;
   // PI and safety always operate on upstream bar. Only the setpoint is translated.
   float puck = NAN, flow = NAN, drop = NAN, puckTarget = NAN;
-  float filteredFlow = 0;
+  float filteredFlow = 0, trialFlow = 0;
+  const Hydraulics& model(Basis mode) const {
+    return mode == Basis::Trial ? trialHydraulics : hydraulics;
+  }
   float offsetFor(Basis mode) const {
     if (mode == Basis::Fixed) return hydraulics.fixed;
     if (mode == Basis::Dynamic) return hydraulics.offset(filteredFlow);
+    if (mode == Basis::Trial) return trialHydraulics.offset(trialFlow);
     return 0;
   }
   const char* reason = "idle";
@@ -77,11 +100,13 @@ struct Controller {
     profile = nullptr;
     reason = why;
   }
-  void begin(uint32_t client, uint32_t now, const Profile* p, int power, float bar) {
+  void begin(uint32_t client, uint32_t now, const Profile* p, int power, float bar,
+             const Hydraulics* trial=nullptr) {
     puck = flow = drop = puckTarget = NAN;
-    filteredFlow = 0;
-    if (p && !p->allowed(hydraulics)) return stop("model", now);
-    needsScale = p && p->calibration;
+    filteredFlow = trialFlow = 0;
+    if (p && !p->allowed(hydraulics, trial)) return stop("model", now);
+    trialHydraulics = trial && p && p->usesTrial() ? *trial : Hydraulics{};
+    needsScale = p && p->measurement();
     peak = previousGrams = flowFloor = 0;
     weightSequence = lowSince = flowSince = 0;
     weightSuspect = false;
@@ -142,11 +167,13 @@ struct Controller {
     if (!isfinite(raw) || !isfinite(bar)) return stop("sensor", now);
     if (raw >= 14 || bar >= 14) return stop("pressure", now);
     const float grams = reading.grams;
-    if (profile && profile->calibration && (raw >= 10 || bar >= 10 || reading.stopGrams >= 450))
+    const bool measuring = profile && profile->measurement();
+    if (measuring && (reading.stopGrams >= 450 || (profile->calibration && (raw >= 10 || bar >= 10))))
       return stop("calibration", now);
     if (needsScale && reading.fault) return stop(reading.fault, now);
-    if (profile && profile->calibration && index == 6 && !isfinite(grams)) return stop("scaleData", now);
-    if (needsScale && !profile->calibration && reading.stopGrams >= profile->steps[profile->count - 1].weight - correction - .0001f)
+    // Both full-output measurements require an uninterrupted scale signal.
+    if (measuring && (!profile->calibration || index == 6) && !isfinite(grams)) return stop("scaleData", now);
+    if (needsScale && !measuring && reading.stopGrams >= profile->steps[profile->count - 1].weight - correction - .0001f)
       return stop("weight", now);
     if (needsScale) {
       if (const char* fault = checkWeight(now, reading)) return stop(fault, now);
@@ -163,12 +190,17 @@ struct Controller {
     }
     // Estimate delivery from the preceding actuator command. Do not feed
     // instantaneous positive flow feedback into the PI loop at the same tick.
-    if (!profile->calibration && hydraulics.dynamicValid()) {
-      const float q = hydraulics.flow(output, bar);
-      if (!isfinite(q)) return stop("model", now);
-      filteredFlow += (q - filteredFlow) * dt / (.30f + dt);
-      flow = output > 0 ? filteredFlow : NAN;
-    }
+    // Warm each model separately, so entering a ramp never uses a flow
+    // estimate calculated from a different calibration.
+    const auto sampleFlow = [&](const Hydraulics& h, float& filtered) {
+      if (!h.dynamicValid()) return true;
+      const float q = h.flow(output, bar);
+      if (!isfinite(q)) return false;
+      filtered += (q - filtered) * dt / (.30f + dt);
+      return true;
+    };
+    if (!measuring && (!sampleFlow(hydraulics, filteredFlow) ||
+                       !sampleFlow(trialHydraulics, trialFlow))) return stop("model", now);
     const Stage* s = profile->steps + index;
     if (s->weight > 0) {
       if (now - since >= s->duration) return stop("threshold", now);
@@ -187,15 +219,22 @@ struct Controller {
       if (!next->pressure) from = output;
       else if (s->pressure && next->mode == s->mode && (s->mode == Basis::Sensor || isfinite(puckTarget)))
         from = s->mode == Basis::Sensor ? target : puckTarget;
-      else {
-        const float initial = fmaxf(0, bar - offsetFor(next->mode));
-        from = next->mode == Basis::Dynamic ? fminf(initial, hydraulics.pLoad - hydraulics.pMax)
-             : next->mode == Basis::Fixed ? fminf(initial, 13 - hydraulics.fixed) : initial;
+      else from = fmaxf(0, bar - offsetFor(next->mode));
+      // A ramp may enter or leave the extended range within the same basis.
+      // The outgoing step's permission never carries over to the new one.
+      if (next->mode != Basis::Sensor) {
+        const auto& h = model(next->mode);
+        const float ceiling = next->extended ? MaxExtendedPuck :
+            flowCorrected(next->mode) ? h.pLoad - h.pMax : 13 - hydraulics.fixed;
+        from = fminf(from, ceiling);
       }
       if (!s->pressure) integral = 0;
       s = next;
       since = now;
     }
+    const auto& h = model(s->mode);
+    flow = !measuring && output>0 && h.dynamicValid()
+           ? (s->mode == Basis::Trial ? trialFlow : filteredFlow) : NAN;
     drop = puck = puckTarget = NAN;
     target = s->ramp ? from + (s->target - from) * ((now - since) / (float)s->duration) : s->target;
     if (!s->pressure) {
@@ -206,9 +245,16 @@ struct Controller {
       drop = offsetFor(s->mode);
       puckTarget = target;
       target += drop;
-      if (!isfinite(target) || target > 13 ||
-          (s->mode == Basis::Dynamic && target > hydraulics.pLoad))
-        return stop("model", now);
+      // Keep the requested puck target in telemetry and history. Bound the
+      // PI setpoint separately, without masking a non-finite model result.
+      if (!isfinite(target)) return stop("model", now);
+      if (s->extended) {
+        target = fminf(target, 13.f);
+      } else if (flowCorrected(s->mode)) {
+        if (!h.withinLoad(target)) return stop("model", now);
+        target = fminf(target,h.pLoad);
+      }
+      if (target > 13) return stop("model", now);
       // With no commanded delivery or before cracking, pressure downstream is unknown.
       if (output > 0 && bar > drop) puck = bar - drop;
     }

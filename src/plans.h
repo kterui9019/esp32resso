@@ -9,63 +9,72 @@ struct Plans {
   // users add or remove profiles and never takes up an editable slot.
   static constexpr int CalibrationId = 8;
   static constexpr int TrialId = 9;
+  static constexpr int LoadId = 10;
   static_assert(MaxProfiles <= CalibrationId, "reserved calibration profile ID");
   static const Profile& calibrationProfile() {
     static const Profile cal = {
       "バルブ校正", 7,
-      {{"測定 1", true, false, 4,   8000, 0, 0, Basis::Sensor},
-       {"測定 2", true, false, 4.5, 8000, 0, 0, Basis::Sensor},
-       {"測定 3", true, false, 5,   8000, 0, 0, Basis::Sensor},
-       {"測定 4", true, false, 5.5, 8000, 0, 0, Basis::Sensor},
-       {"測定 5", true, false, 6,   8000, 0, 0, Basis::Sensor},
-       {"測定 6", true, false, 6.5, 8000, 0, 0, Basis::Sensor},
-       {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor}}, true};
+      {{"測定 1", true, false, 4,   8000, 0, 0, Basis::Sensor, false},
+       {"測定 2", true, false, 4.5, 8000, 0, 0, Basis::Sensor, false},
+       {"測定 3", true, false, 5,   8000, 0, 0, Basis::Sensor, false},
+       {"測定 4", true, false, 5.5, 8000, 0, 0, Basis::Sensor, false},
+       {"測定 5", true, false, 6,   8000, 0, 0, Basis::Sensor, false},
+       {"測定 6", true, false, 6.5, 8000, 0, 0, Basis::Sensor, false},
+       {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor, false}}, true};
     return cal;
   }
   static const Profile& trialProfile() {
     static const Profile pre = {
       "暫定 2 bar 蒸らし", 3,
-      {{"蒸らし", true,  false, 2,  8000,  0, 0, Basis::Dynamic},
-       {"休止",   false, false, 0,  5000,  0, 0, Basis::Sensor},
-       {"抽出",   true,  false, 9, 30000, 35, 0, Basis::Sensor}}, false};
+      {{"蒸らし", true,  false, 2,  8000,  0, 0, Basis::Dynamic, false},
+       {"休止",   false, false, 0,  5000,  0, 0, Basis::Sensor, false},
+       {"抽出",   true,  false, 9, 30000, 35, 0, Basis::Sensor, false}}, false};
     return pre;
   }
+  static const Profile& loadProfile() { return Profile::loadProfile(); }
   struct Trial {
+    // An imported JSON file has no controller shot ID. Zero is the in-memory
+    // representation only. Numeric zero is never a valid input or output.
     uint32_t source = 0, maxSource = 0, loadSource = 0;
     Hydraulics hydraulics;
     bool valid() const {
-      return source && maxSource && loadSource && source != loadSource && maxSource != loadSource &&
+      return (!loadSource || (source != loadSource && maxSource != loadSource)) &&
              trialProfile().allowed(hydraulics);
     }
   } trial;
   const Profile* byId(int id) const {
     if (id == CalibrationId) return &calibrationProfile();
+    if (id == LoadId) return &loadProfile();
     if (id == TrialId && trial.valid()) return &trialProfile();
     return id >= 0 && id < count ? &items[id] : nullptr;
   }
   int indexOf(const Profile* p) const {
     if (p == &calibrationProfile()) return CalibrationId;
+    if (p == &loadProfile()) return LoadId;
     if (p == &trialProfile() && trial.valid()) return TrialId;
     for (int i = 0; i < count; ++i)
       if (p == &items[i]) return i;
     return -1;
   }
   Hydraulics hydraulics;
-  // Only the reserved profile can opt into the provisional model. A copied
-  // or similarly named user recipe must use the regular calibration.
+  // Preserve the legacy preset's 'dynamic' step. User recipes must opt in
+  // per stage with 'trial'; 'dynamic' still uses normal calibration.
   const Hydraulics& modelFor(const Profile* p) const {
     return p == &trialProfile() ? trial.hydraulics : hydraulics;
   }
+  const Hydraulics* trialFor(const Profile* p) const {
+    return p && p->usesTrial() && trial.valid() ? &trial.hydraulics : nullptr;
+  }
   bool allowed(const Profile& p) const {
-    return &p == &trialProfile() ? trial.valid() : p.allowed(hydraulics);
+    return &p == &trialProfile() ? trial.valid() : p.allowed(hydraulics,trialFor(&p));
   }
   static bool acknowledged(JsonVariantConst v) {
     return v.is<bool>() && v.as<bool>();
   }
   bool startAllowed(const Profile& p, JsonVariantConst d) const {
-    if ((p.calibration || p.corrected()) && d["v"] != 4) return false;
-    if (p.calibration && !acknowledged(d["calAck"])) return false;
-    if (&p == &trialProfile() && !acknowledged(d["trialAck"])) return false;
+    if ((p.measurement() || p.corrected()) && d["v"] != 4) return false;
+    if (p.measurement() && !acknowledged(d["calAck"])) return false;
+    if ((&p == &trialProfile() || p.usesTrial()) && !acknowledged(d["trialAck"])) return false;
     return allowed(p);
   }
   static bool readModel(JsonVariantConst v, Hydraulics& out) {
@@ -88,13 +97,23 @@ struct Plans {
     out=h;
     return true;
   }
+  static bool readSource(JsonVariantConst v, uint32_t& id) {
+    if (v.is<const char*>() && v == "json") {
+      id = 0;
+      return true;
+    }
+    if (!v.is<uint32_t>()) return false;
+    id = v.as<uint32_t>();
+    return id > 0;
+  }
+  static void writeSource(JsonObject v, const char* key, uint32_t id) {
+    if (id) v[key] = id;
+    else v[key] = "json";
+  }
   bool readTrial(JsonVariantConst v) {
-    if (!v["source"].is<uint32_t>() || !v["maxSource"].is<uint32_t>() ||
-        !v["loadSource"].is<uint32_t>() || v["hydraulics"].containsKey("fixed")) return false;
     Trial next;
-    next.source = v["source"];
-    next.maxSource = v["maxSource"];
-    next.loadSource = v["loadSource"];
+    if (!readSource(v["source"], next.source) || !readSource(v["maxSource"], next.maxSource) ||
+        !readSource(v["loadSource"], next.loadSource) || v["hydraulics"].containsKey("fixed")) return false;
     if (!readModel(v["hydraulics"], next.hydraulics) || !next.valid()) return false;
     trial = next;
     return true;
@@ -106,15 +125,15 @@ struct Plans {
     hydraulics = Hydraulics{};
     trial = Trial{};
     count = 4;
-    items[0] = Profile{"クラシック 9 bar", 1, {{"抽出", true, false, 9, 30000, 0, 0, Basis::Sensor}}, false};
+    items[0] = Profile{"クラシック 9 bar", 1, {{"抽出", true, false, 9, 30000, 0, 0, Basis::Sensor, false}}, false};
     items[1] = Profile{"プリインフュージョン",
                        2,
-                       {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor}, {"抽出", true, false, 9, 24000, 0, 0, Basis::Sensor}}, false};
+                       {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor, false}, {"抽出", true, false, 9, 24000, 0, 0, Basis::Sensor, false}}, false};
     items[2] = Profile{"減圧 9 → 6 bar",
                        2,
-                       {{"抽出", true, false, 9, 12000, 0, 0, Basis::Sensor}, {"減圧", true, true, 6, 18000, 0, 0, Basis::Sensor}}, false};
+                       {{"抽出", true, false, 9, 12000, 0, 0, Basis::Sensor, false}, {"減圧", true, true, 6, 18000, 0, 0, Basis::Sensor, false}}, false};
     items[3] = Profile{
-        "DOT 36 g", 2, {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor}, {"抽出", true, false, 9, 40000, 36, 0, Basis::Sensor}}, false};
+        "DOT 36 g", 2, {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor, false}, {"抽出", true, false, 9, 40000, 36, 0, Basis::Sensor, false}}, false};
   }
   static bool name(JsonVariantConst v, char* dest, size_t cap) {
     const char* s = v.as<const char*>();
@@ -131,6 +150,7 @@ struct Plans {
     JsonArrayConst a = v["steps"].as<JsonArrayConst>();
     if (!name(v["name"], p.name, sizeof p.name) || !a.size() || a.size() > MaxStages) return false;
     if (v.containsKey("calibration") && !v["calibration"].is<bool>()) return false;
+    if (v.containsKey("loadTest") && (!v["loadTest"].is<bool>() || v["loadTest"].as<bool>())) return false;
     p.calibration = v["calibration"] | false;
     p.count = 0;
     uint32_t total = 0;
@@ -148,13 +168,18 @@ struct Plans {
       if (j.containsKey("mode")) {
         if (j["mode"]=="fixed") s.mode=Basis::Fixed;
         else if (j["mode"]=="dynamic") s.mode=Basis::Dynamic;
+        else if (j["mode"]=="trial") s.mode=Basis::Trial;
         else if (j["mode"]!="sensor") return false;
         if (!s.pressure && s.mode!=Basis::Sensor) return false;
       }
+      if (j.containsKey("extended") && !j["extended"].is<bool>()) return false;
+      s.extended = j["extended"] | false;
+      if (s.extended && s.mode == Basis::Sensor) return false;
       s.ramp = j["ramp"];
       s.until = j["until"];
       s.duration = j["ms"];
-      if (!range(j["value"], s.pressure ? 0.1f : 0, s.pressure ? 13 : 100)) return false;
+      if (!range(j["value"], s.pressure ? 0.1f : 0,
+                 s.extended ? MaxExtendedPuck : s.pressure ? 13 : 100)) return false;
       s.target = j["value"];
       total += s.duration;
     }
@@ -188,6 +213,7 @@ struct Plans {
   static void writeProfile(JsonObject v, const Profile& p) {
     v["name"] = p.name;
     if (p.calibration) v["calibration"] = true;
+    if (&p == &loadProfile()) v["loadTest"] = true;
     auto steps = v.createNestedArray("steps");
     for (int k = 0; k < p.count; k++) {
       const auto& s = p.steps[k];
@@ -195,6 +221,7 @@ struct Plans {
       j["name"] = s.name;
       j["bar"] = s.pressure;
       if (s.mode != Basis::Sensor) j["mode"] = modeName(s.mode);
+      if (s.extended) j["extended"] = true;
       j["ramp"] = s.ramp;
       j["value"] = s.target;
       j["ms"] = s.duration;
@@ -214,9 +241,9 @@ struct Plans {
     writeModel(h, hydraulics);
     if (trial.valid()) {
       auto v = doc.createNestedObject("trial");
-      v["source"] = trial.source;
-      v["maxSource"] = trial.maxSource;
-      v["loadSource"] = trial.loadSource;
+      writeSource(v, "source", trial.source);
+      writeSource(v, "maxSource", trial.maxSource);
+      writeSource(v, "loadSource", trial.loadSource);
       writeModel(v.createNestedObject("hydraulics"), trial.hydraulics);
     }
     doc["drip"] = drip;
@@ -228,7 +255,9 @@ struct Plans {
   }
   void writeResponse(JsonDocument& doc) const {
     write(doc);
+    doc["trialModes"]=true;
     writeProfile(doc.createNestedObject("calibrationProfile"), calibrationProfile());
+    writeProfile(doc.createNestedObject("loadProfile"), loadProfile());
     if (trial.valid()) writeProfile(doc.createNestedObject("trialProfile"), trialProfile());
   }
   bool change(JsonVariantConst d) {
@@ -253,8 +282,13 @@ struct Plans {
       if (d["op"] == "erase" && i < count) {
         for (int k = i + 1; k < count; k++) items[k - 1] = items[k];
         --count;
-      } else if (d["op"] == "save" && !(d["p"]["calibration"] | false) &&
-                 parse(d["p"], items[i]) && allowed(items[i])) {
+      } else if (d["op"] == "save" && !(d["p"]["calibration"] | false)) {
+        Profile candidate{};
+        if (!parse(d["p"], candidate) || !allowed(candidate)) return false;
+        // Old v4 editors would map 'trial' to raw sensor pressure on save.
+        if ((candidate.usesTrial() || (i<count && items[i].usesTrial())) &&
+            (d["v"] != 4 || !acknowledged(d["trialModes"]))) return false;
+        items[i] = candidate;
         if (i == count) ++count;
       } else
         return false;

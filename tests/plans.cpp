@@ -31,8 +31,45 @@ static void builtIn() {
   assert(!doc.containsKey("calibrationProfile") && doc["profiles"].size()==4);
   assert(p.read(doc.as<JsonVariantConst>()) && p.rev==migrated.rev && p.byId(8)==cal);
 }
+static void loadMeasurement() {
+  Plans p{};
+  p.defaults();
+  const auto* load = p.byId(10);
+  assert(load && load == &Plans::loadProfile() && p.indexOf(load) == 10 && !p.byId(11));
+  assert(load->measurement() && !load->calibration && !load->corrected() && p.count == 4);
+  assert(load->count == 1 && !strcmp(load->name, "負荷測定"));
+  const Stage& s = load->steps[0];
+  assert(!s.pressure && !s.ramp && s.target == 100 && s.duration == 20000 && !s.weight && !s.until);
+  DynamicJsonDocument d(4096);
+  auto canStart = [&]() { return p.startAllowed(*load, d.as<JsonVariantConst>()); };
+  d["v"] = 4;
+  assert(!canStart());
+  d["calAck"] = 1; assert(!canStart());
+  d["calAck"] = true; assert(canStart());
+  d["v"] = 3; assert(!canStart());
+
+  DynamicJsonDocument doc(Plans::JsonCapacity);
+  p.writeResponse(doc);
+  auto builtin = doc["loadProfile"];
+  assert(!doc.overflowed() && builtin["loadTest"] == true && !builtin.containsKey("calibration"));
+  assert(builtin["steps"].size()==1 && builtin["steps"][0]["bar"]==false && builtin["steps"][0]["ms"]==20000);
+  d.clear();
+  d["op"]="save"; d["i"]=p.count; d["rev"]=p.rev; d["p"]=builtin;
+  assert(!p.change(d.as<JsonVariantConst>())); // a measurement cannot be saved into a slot
+  d["p"].remove("loadTest");
+  assert(p.change(d.as<JsonVariantConst>())); // a pre-existing namesake is an ordinary recipe
+  assert(!p.byId(4)->measurement() && p.indexOf(p.byId(4)) == 4 && p.byId(10)==load);
+  d["rev"]=p.rev; d["i"]=10;
+  assert(!p.change(d.as<JsonVariantConst>()));
+  d["op"]="erase";
+  assert(!p.change(d.as<JsonVariantConst>()));
+  doc.clear();
+  p.write(doc);
+  assert(!doc.containsKey("loadProfile") && doc["profiles"].size()==5);
+}
 int main() {
   builtIn();
+  loadMeasurement();
   Plans p = {};
   p.defaults();
   DynamicJsonDocument doc(24000);

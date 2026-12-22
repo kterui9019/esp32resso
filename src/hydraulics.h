@@ -12,6 +12,12 @@ struct Hydraulics {
 
   bool fixedValid() const { return fixed >= 0.1f && fixed <= 10; }
 
+  // Decimal targets can round one float above the measured cap when the
+  // offset is added. The controller clamps the actual command to pLoad.
+  bool withinLoad(float upstream) const {
+    return isfinite(upstream) && upstream <= nextafterf(pLoad, INFINITY);
+  }
+
   bool valveValid() const {
     // Ordered comparisons reject non-finite values before division.
     if (!(q1 >= 0.1f && q2 >= q1 + 0.5f && qMax >= q2 && qMax <= 15 &&

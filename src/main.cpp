@@ -404,7 +404,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
       float goal = p.steps[p.count - 1].weight;
       auto reading = scale::get();
       float w = reading.weight(millis());
-      if ((p.calibration || goal > 0) && (reading.error || !isfinite(w) || fabsf(w) > .3f ||
+      if ((p.measurement() || goal > 0) && (reading.error || !isfinite(w) || fabsf(w) > .3f ||
           (goal > 0 && goal <= plans.drip + .5f)))
         return;
     }
@@ -414,7 +414,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.kp = plans.kp;
     pump.ki = plans.ki;
     pump.hydraulics = plans.modelFor(selected);
-    pump.begin(id, now, selected, power, pressure);
+    pump.begin(id, now, selected, power, pressure, plans.trialFor(selected));
     if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
     logbook.calibration = pump.profile && pump.profile->calibration;
