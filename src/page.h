@@ -180,6 +180,8 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <p>「抽出」画面で「バルブ校正」を選べます。ポルタフィルターなしで、実測目標 4〜6.5 bar の6段階と出力100%を各8秒。</p>
 <p>水タンクの水量と取り付けを確認してください。校正後はこの画面で完了した専用記録を選びます。</p>
 <div class="row"><select aria-label="解析するショット" id="calShot"></select><button id="calRefresh">更新</button></div>
+<label>最大出力の履歴（空流しのみ・任意）<select id="calMaxShot"><option value="">同じ履歴を使う</option></select></label>
+<p>最大出力だけ別の履歴を使う場合は、バルブ・ポンプ・センサーと設定が同じ記録を選びます。低・中流量の2点は上の履歴から取得します。</p>
 <div class="grid"><button id="fitValve">空流しを解析</button><button id="fitLoad">負荷を解析</button></div>
 <p id="fitNotice" role="status"></p>
 <div id="fitRows"></div>
@@ -534,7 +536,40 @@ function stableRipple(points, p, sd) {
   return count > 0 && Math.sqrt(squared / count) <= .16
 }
 
-function measurePlateau(points, allowRipple = false) {
+// Only for a separately supplied 100% stage. A near-20 Hz stream can have
+// an alternating component. Check both possible pair alignments against
+// the original pressure limits. Neither replaces the raw measurements.
+function alternatingPressure(points, p, sd) {
+  if (sd > .6 || Math.abs(rate(points,1)) > .1) return false
+  let turns = 0, previous = 0
+  for (let i = 0; i < points.length; i++) {
+    if (Math.abs(points[i][1]-p) > 1.25) return false
+    if (!i) continue
+    const ms = points[i][0]-points[i-1][0], delta = points[i][1]-points[i-1][1]
+    if (ms < 40 || ms > 60 || Math.abs(delta) > .9) return false
+    if (previous*delta < 0) turns++
+    previous = delta
+  }
+  if (turns < .9*(points.length-2)) return false
+  for (const offset of [0,1]) {
+    const pairs = []
+    for (let i = offset; i+1 < points.length; i+=2) {
+      const a = points[i], b = points[i+1]
+      pairs.push([(a[0]+b[0])/2,(a[1]+b[1])/2])
+    }
+    if (!steadyPressure(pairs,true).ok) return false
+  }
+  return true
+}
+
+function steadyPressure(points, allowRipple) {
+  const p = points.reduce((sum,s)=>sum+s[1],0) / points.length
+  const sd = Math.sqrt(points.reduce((sum,s)=>sum+(s[1]-p)**2,0) / points.length)
+  const pulsing = sd > .16 || points.some(s=>Math.abs(s[1]-p) > .45)
+  return {p,sd,pulsing,ok:!pulsing || (allowRipple && stableRipple(points,p,sd))}
+}
+
+function measurePlateau(points, allowRipple = false, pairedCap = false) {
   const n = points.length
   if (n < 28 || points[n-1][0] - points[0][0] < 4000)
     return emptyPlateau('安定区間が4秒未満です')
@@ -544,17 +579,17 @@ function measurePlateau(points, allowRipple = false) {
 
   // Use elapsed times rather than assuming periodic BLE weight updates.
   const mean = fn => points.reduce((sum, s) => sum + fn(s), 0) / n
-  const p = mean(s => s[1]), power = mean(s => s[2])
+  const {p,sd,pulsing,ok} = steadyPressure(points,allowRipple)
+  const power = mean(s => s[2])
   const t = mean(s => s[0]), g = mean(s => s[3])
   const dt = s => (s[0] - t) / 1000
   const q = rate(points,3)
   const rounded = x => Math.round(x * 10000) / 10000
-  const sd = Math.sqrt(mean(s => (s[1] - p) ** 2))
-  const pulsing = sd > .16 || points.some(s => Math.abs(s[1] - p) > .45)
+  const alternating = !ok && pairedCap && power === 100 && alternatingPressure(points,p,sd)
   const row = reason => ({p:rounded(p), q:rounded(q), power:rounded(power), reason,
-                          sd:rounded(sd), pulsing:!reason && pulsing})
+                          sd:rounded(sd), pulsing:!reason && pulsing, alternating})
   if (q < .1 || q > 15) return row('流量が不足または範囲外です')
-  if (pulsing && !(allowRipple && stableRipple(points,p,sd)))
+  if (!ok && !alternating)
     return row('圧力が安定していません')
   if (points.some(s => !s[2] || Math.abs(s[2] - power) > 12))
     return row('出力が安定していません')
@@ -588,7 +623,7 @@ function fullOutputIssue(samples) {
   return ''
 }
 
-function analyzeValve(samples) {
+function calibrationRows(samples, paired = false) {
   const rows = []
   const fail = reason => ({rows, valve:null, reason})
   const error = archiveIssue(samples)
@@ -599,7 +634,7 @@ function analyzeValve(samples) {
   for (let i = 0; i < 7; i++) {
     const start = i * 8000
     const window = samples.filter(s => s[0] >= start + 3500 && s[0] <= start + 7800)
-    const row = measurePlateau(window, true)
+    const row = measurePlateau(window, true, paired && i === 6)
     if (!row.reason) {
       if (row.p > 10) row.reason = '圧力が校正範囲外です'
       else if (i === 6 && row.power !== 100) row.reason = '100%出力の記録が必要です'
@@ -608,12 +643,24 @@ function analyzeValve(samples) {
     }
     rows.push(row)
   }
-  const cap = rows[6]
+  return {rows,reason:''}
+}
+
+function analyzeValve(samples) {
+  const report = calibrationRows(samples)
+  if (report.reason) return report
+  const {rows} = report
   const issue = fullOutputIssue(samples)
   if (issue) {
-    cap.reason = issue
-    return fail(issue)
+    rows[6].reason = issue
+    return {rows, valve:null, reason:issue}
   }
+  return selectValve(rows)
+}
+
+function selectValve(rows, witnesses = null) {
+  const fail = reason => ({rows, valve:null, reason})
+  const cap = rows[6]
   if (cap.reason) return fail('最大出力の測定で'+cap.reason)
   const valid = rows.slice(0, 6).filter(r => !r.reason)
   if (valid.length < 2) return fail('安定して通水した工程が2点以上必要です')
@@ -624,18 +671,68 @@ function analyzeValve(samples) {
         a.power <= 0 || b.power <= a.power || b.power >= 100) continue
     const slope = dp / dq, intercept = a.p - slope * a.q
     if (slope < .05 || slope > 3 || intercept < 1 || intercept > 8) continue
+    if (witnesses) {
+      // Require a second observation near the middle point and a consistent
+      // upper end of the fitted line, not just two independently valid runs.
+      const error = r => Math.abs(r.p - (intercept + slope*r.q))
+      if (error(cap) > .2 || !witnesses.some(r => !r.reason &&
+          Math.abs(r.q-b.q) <= .15*b.q && Math.abs(r.power-b.power) <= 8 &&
+          Math.abs(r.p-b.p) <= .2 && error(r) <= .2)) continue
+    }
     // Prefer a low and a mid-flow point, away from the noisy cracking region.
     const cost = Math.abs(a.q - 1) + Math.abs(b.q - 2.5)
     if (cost >= score) continue
     score = cost
     pair = [a,b]
   }
-  if (!pair) return fail('圧力・流量・出力の増加と測定間隔を確認してください')
+  if (!pair) return fail(witnesses ? '2件の中流量点と最大出力の整合性を確認できません' :
+    '圧力・流量・出力の増加と測定間隔を確認してください')
   const [a,b] = pair
   a.selected = b.selected = cap.selected = true
   const valve = {p1:a.p, q1:a.q, u1:a.power, p2:b.p, q2:b.q, u2:b.power,
                  pMax:cap.p, qMax:cap.q}
   return {rows, valve, reason:''}
+}
+
+// The first run supplies BOTH valve points. Its early full-output interval
+// is only a cross-check, never a substitute for the second run's cap.
+function analyzeValvePair(primary, maximum) {
+  const fail = reason => ({rows:[], valve:null, reason})
+  for (const run of [primary,maximum]) {
+    if (!run || run.calibration !== true || run.partial !== false || run.stop !== 'done' ||
+        run.estimates || !Array.isArray(run.samples) || run.count !== run.samples.length)
+      return fail('完了したバルブ校正の履歴を2件選択してください')
+  }
+  const base = calibrationRows(primary.samples)
+  if (base.reason) return base
+  const other = calibrationRows(maximum.samples,true)
+  if (other.reason) return other
+  if (JSON.stringify(primary.samples) === JSON.stringify(maximum.samples))
+    return fail('異なる2件の校正履歴が必要です')
+  const trouble = fullOutputIssue(maximum.samples)
+  if (trouble) return fail(trouble)
+  const cap = other.rows[6]
+  if (cap.reason) return fail('別履歴の最大出力の測定で'+cap.reason)
+  function interval(run,from,to,includeEnd=false) {
+    const z = run.samples.filter(s=>s[0]>=from && (includeEnd ? s[0]<=to : s[0]<to))
+    if (z.length < 2 || z[z.length-1][0]-z[0][0] < to-from-300 ||
+        z.some(([,p,u,g])=>u!==100 || !Number.isFinite(p) || p<0 || p>10 ||
+          !Number.isFinite(g) || g< -1 || g>3000)) return null
+    const q = rate(z,3)
+    const mean = k => z.reduce((sum,s)=>sum+s[k],0)/z.length
+    const t = mean(0), g = mean(3)
+    if (q < .1 || q > 15 || z.some((s,i)=>i && s[3]<z[i-1][3]-.3) ||
+        Math.sqrt(z.reduce((sum,s)=>sum+(s[3]-g-q*(s[0]-t)/1000)**2,0)/z.length) > .1+.15*q)
+      return null
+    return {p:mean(1),q}
+  }
+  const early = interval(primary,48500,52000)
+  const before = interval(maximum,48500,52000), after = interval(maximum,53000,55800,true)
+  const agrees = (a,b) => a && b && Math.abs(a.p-b.p) <= .2 && Math.abs(a.q-b.q) <= cap.q*.1
+  if (!agrees(before,after) || !agrees(before,cap) || !agrees(after,cap))
+    return fail('最大出力の前後で圧力または流量が変わっています')
+  if (!agrees(early,cap)) return fail('2件の最大出力時の圧力または流量が一致しません')
+  return selectValve([...base.rows.slice(0,6),cap],other.rows.slice(0,6))
 }
 
 // A separate loaded run is necessary. Never infer pump capacity under load
@@ -651,7 +748,7 @@ function analyzeLoad(samples) {
   return measurePlateau(full.filter(s => s[0] >= end - 4150))
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeLoad}
+if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad}
 // END ANALYZER
 const calKeys=['p1','q1','u1','p2','q2','u2','pMax','qMax','pLoad','qLoad']
 const names=['低流量点 bar','低流量点 g/s','出力① %','中流量点 bar','中流量点 g/s','出力② %','空流し最大 bar','最大時 g/s','負荷時 bar','負荷時 g/s']
@@ -729,21 +826,35 @@ function loadModel(){
   $('fitRows').replaceChildren();$('fitNotice').textContent=''
   showModel()
 }
+let fitVersion=0
+function clearFit(){
+  fitVersion++
+  $('fitRows').replaceChildren();$('fitNotice').textContent=''
+}
 async function refreshCal(){
   try{
     const ids=await (await api('/shots')).json()
-    $('calShot').replaceChildren(new Option('履歴を選択',''),...ids.sort((a,b)=>b-a).map(i=>new Option('ショット #'+i,i)))
+    ids.sort((a,b)=>b-a)
+    for(const [key,label] of [['calShot','履歴を選択'],['calMaxShot','同じ履歴を使う']])
+      $(key).replaceChildren(new Option(label,''),...ids.map(i=>new Option('ショット #'+i,i)))
+    clearFit()
   }catch(e){$('fitNotice').textContent=e.message}
 }
 $('hydro').ontoggle=()=>{if($('hydro').open){showModel();refreshCal()}}
 $('calRefresh').onclick=refreshCal
-$('calShot').onchange=()=>{$('fitRows').replaceChildren();$('fitNotice').textContent=''}
+$('calShot').onchange=()=>{$('calMaxShot').value='';clearFit()}
+$('calMaxShot').onchange=clearFit
 async function fit(load){
   const id=$('calShot').value,rev=cfg.rev
+  const maxId=load?'':$('calMaxShot').value
+  clearFit()
+  const version=fitVersion
+  const stale=()=>version!==fitVersion||rev!==cfg?.rev||$('hydroFields').disabled
   try{
     if(!id)throw Error('解析するショットを選択してください')
+    if(maxId===id)throw Error('最大出力には別の履歴を指定するか「同じ履歴を使う」を選択してください')
     const data=await (await api('/shot?id='+id)).json()
-    if(rev!==cfg?.rev||id!==$('calShot').value)return
+    if(stale())return
     if(data.partial||!['done','stop'].includes(data.stop))throw Error('重量停止・中断・異常停止の履歴は使えません')
     if(load){
       if(data.calibration)throw Error('空流しとは別の負荷記録を選択してください')
@@ -754,14 +865,16 @@ async function fit(load){
       $('pLoad').value=r.p;$('qLoad').value=r.q
     }else{
       if(!data.calibration||data.stop!=='done'||data.estimates)throw Error('完了したバルブ校正の履歴を選択してください')
-      const a=analyzeValve(data.samples)
-      $('fitRows').replaceChildren()
+      const maximum=maxId?await (await api('/shot?id='+maxId)).json():null
+      if(stale())return
+      const a=maxId?analyzeValvePair(data,maximum):analyzeValve(data.samples)
+      if(maxId&&a.valve&&!confirm('#'+id+' の低・中流量と #'+maxId+' の最大出力を使います。バルブ・ポンプ・センサーと設定は同じですか？ 反映すると負荷の入力欄は空になります。'))return
       for(const [i,r] of a.rows.entries()){
         const e=document.createElement('p'),n=document.createElement('b'),note=document.createElement('small')
         n.textContent=String(i+1)
         const status=r.reason?'除外 · '+(r.reason===a.reason?'上記の理由で最大値を保留':r.reason):
-          (r.selected?'採用':'候補')+(r.pulsing?' · 脈動あり、平均圧は安定':'')
-        note.textContent=status+(Number.isFinite(r.sd)?'　圧力の標準偏差 '+num(r.sd)+' bar':'')
+          (r.selected?'採用':'候補')+(r.alternating?' · 交互の揺れを確認':r.pulsing?' · 脈動あり、平均圧は安定':'')
+        note.textContent=(maxId?'#'+(i===6?maxId:id)+'　':'')+status+(Number.isFinite(r.sd)?'　圧力の標準偏差 '+num(r.sd)+' bar':'')
         e.append(n,num(r.p)+' bar　'+num(r.q)+' g/s　'+num(r.power,1)+' %',note)
         if(!r.reason)e.className='mint'
         $('fitRows').append(e)
@@ -769,9 +882,10 @@ async function fit(load){
       if(!a.valve)throw Error(a.reason)
       for(const k of calKeys)$(k).value=a.valve[k]||''
     }
-    $('fitNotice').textContent='#'+id+' の'+(load?'負荷':'空流し')+'を反映しました。まだ保存していません。'
+    const source=maxId?'#'+id+' の低・中流量と #'+maxId+' の最大出力':'#'+id+' の'+(load?'負荷':'空流し')
+    $('fitNotice').textContent=source+'を反映しました。まだ保存していません。'
     showModel()
-  }catch(e){$('fitNotice').textContent=e.message+'。入力値は変更していません。'}
+  }catch(e){if(!stale())$('fitNotice').textContent=e.message+'。入力値は変更していません。'}
 }
 $('fitValve').onclick=()=>fit(false)
 $('fitLoad').onclick=()=>fit(true)

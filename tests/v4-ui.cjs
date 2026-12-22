@@ -34,17 +34,28 @@ const path=require('node:path')
     await text('fitNotice','反映')
     await page.waitForSelector('#curve:visible')
     assert.equal(await page.locator('#fitRows small').filter({hasText:'採用'}).count(),3)
-    const fields=()=>page.locator('#valveData input,#loadData input,#fixed').evaluateAll(xs=>xs.map(x=>x.value))
+    const fields=()=>page.locator('#valveData input,#loadData input,#fixed').evaluateAll(
+      xs=>Object.fromEntries(xs.map(x=>[x.id,x.value])))
     const original=await fields()
     await page.evaluate(()=>{
       const mock=window.fetch
+      window.restoreShots=()=>{window.fetch=mock}
+      window.fitPosts=0
       window.fetch=async(path,opt)=>{
-        const response=await mock(path,opt)
-        if(path!=='/shot?id=1')return response
+        if(opt?.method==='POST')window.fitPosts++
+        const second=path==='/shot?id=3'
+        const response=await mock(second?'/shot?id=1':path,opt)
+        if(path==='/shots')return new Response(JSON.stringify([...(await response.json()),3]))
+        if(!second&&path!=='/shot?id=1')return response
         const data=await response.json()
         for(const s of data.samples){
-          if(s[0]>=8000)s[1]+=.55*Math.sin(s[0]*2*Math.PI/1000)
-          if(s[0]>=53000)s[3]-=3*(s[0]-53000)/1000
+          if(second){
+            if(s[0]>=16000&&s[0]<24000)s[1]+=.03
+            if(s[0]>=48000)s[1]-=.04
+          }else{
+            if(s[0]>=8000&&s[0]<16000)s[1]+=.55*Math.sin(s[0]*2*Math.PI/1000)
+            if(s[0]>=53000)s[3]-=3*(s[0]-53000)/1000
+          }
         }
         return new Response(JSON.stringify(data))
       }
@@ -57,6 +68,38 @@ const path=require('node:path')
     await fits()
     await page.click('#fitLoad')
     await text('fitNotice','別の')
+
+    // The first run lost flow. Only the second record supplies the cap.
+    await page.click('#calRefresh')
+    await page.waitForSelector('#calMaxShot option[value="3"]',{state:'attached'})
+    assert.equal(await page.inputValue('#calMaxShot'),'')
+    await page.selectOption('#calShot','1')
+    await page.fill('#fixed','5')
+    await page.fill('#pLoad','11.5')
+    await page.fill('#qLoad','2.1')
+    const beforePair=await fields()
+    await page.selectOption('#calMaxShot','1')
+    let prompts=0
+    const cancel=d=>{prompts++;return d.dismiss()}
+    page.on('dialog',cancel)
+    await page.click('#fitValve')
+    await text('fitNotice','変更していません')
+    assert.equal(prompts,0)
+    page.off('dialog',cancel)
+    assert.deepEqual(await fields(),beforePair)
+    await page.selectOption('#calMaxShot','3')
+    await Promise.all([page.waitForEvent('dialog').then(d=>d.dismiss()),page.click('#fitValve')])
+    assert.deepEqual(await fields(),beforePair)
+    page.once('dialog',d=>d.accept())
+    await page.click('#fitValve')
+    await text('fitNotice','反映')
+    await text('fitNotice','#1')
+    await text('fitNotice','#3')
+    assert.deepEqual(await fields(),{...beforePair,pMax:'6.76',pLoad:'',qLoad:''})
+    assert.equal(await page.evaluate(()=>window.fitPosts),0)
+    await fits()
+    await page.evaluate(()=>window.restoreShots())
+    await page.selectOption('#calMaxShot','')
     await page.selectOption('#calShot','2')
     assert.equal(await page.locator('#fitRows p').count(),0)
     page.once('dialog',d=>d.accept())

@@ -63,7 +63,40 @@ function stableRipple(points, p, sd) {
   return count > 0 && Math.sqrt(squared / count) <= .16
 }
 
-function measurePlateau(points, allowRipple = false) {
+// Only for a separately supplied 100% stage. A near-20 Hz stream can have
+// an alternating component. Check both possible pair alignments against
+// the original pressure limits. Neither replaces the raw measurements.
+function alternatingPressure(points, p, sd) {
+  if (sd > .6 || Math.abs(rate(points,1)) > .1) return false
+  let turns = 0, previous = 0
+  for (let i = 0; i < points.length; i++) {
+    if (Math.abs(points[i][1]-p) > 1.25) return false
+    if (!i) continue
+    const ms = points[i][0]-points[i-1][0], delta = points[i][1]-points[i-1][1]
+    if (ms < 40 || ms > 60 || Math.abs(delta) > .9) return false
+    if (previous*delta < 0) turns++
+    previous = delta
+  }
+  if (turns < .9*(points.length-2)) return false
+  for (const offset of [0,1]) {
+    const pairs = []
+    for (let i = offset; i+1 < points.length; i+=2) {
+      const a = points[i], b = points[i+1]
+      pairs.push([(a[0]+b[0])/2,(a[1]+b[1])/2])
+    }
+    if (!steadyPressure(pairs,true).ok) return false
+  }
+  return true
+}
+
+function steadyPressure(points, allowRipple) {
+  const p = points.reduce((sum,s)=>sum+s[1],0) / points.length
+  const sd = Math.sqrt(points.reduce((sum,s)=>sum+(s[1]-p)**2,0) / points.length)
+  const pulsing = sd > .16 || points.some(s=>Math.abs(s[1]-p) > .45)
+  return {p,sd,pulsing,ok:!pulsing || (allowRipple && stableRipple(points,p,sd))}
+}
+
+function measurePlateau(points, allowRipple = false, pairedCap = false) {
   const n = points.length
   if (n < 28 || points[n-1][0] - points[0][0] < 4000)
     return emptyPlateau('安定区間が4秒未満です')
@@ -73,17 +106,17 @@ function measurePlateau(points, allowRipple = false) {
 
   // Use elapsed times rather than assuming periodic BLE weight updates.
   const mean = fn => points.reduce((sum, s) => sum + fn(s), 0) / n
-  const p = mean(s => s[1]), power = mean(s => s[2])
+  const {p,sd,pulsing,ok} = steadyPressure(points,allowRipple)
+  const power = mean(s => s[2])
   const t = mean(s => s[0]), g = mean(s => s[3])
   const dt = s => (s[0] - t) / 1000
   const q = rate(points,3)
   const rounded = x => Math.round(x * 10000) / 10000
-  const sd = Math.sqrt(mean(s => (s[1] - p) ** 2))
-  const pulsing = sd > .16 || points.some(s => Math.abs(s[1] - p) > .45)
+  const alternating = !ok && pairedCap && power === 100 && alternatingPressure(points,p,sd)
   const row = reason => ({p:rounded(p), q:rounded(q), power:rounded(power), reason,
-                          sd:rounded(sd), pulsing:!reason && pulsing})
+                          sd:rounded(sd), pulsing:!reason && pulsing, alternating})
   if (q < .1 || q > 15) return row('流量が不足または範囲外です')
-  if (pulsing && !(allowRipple && stableRipple(points,p,sd)))
+  if (!ok && !alternating)
     return row('圧力が安定していません')
   if (points.some(s => !s[2] || Math.abs(s[2] - power) > 12))
     return row('出力が安定していません')
@@ -117,7 +150,7 @@ function fullOutputIssue(samples) {
   return ''
 }
 
-function analyzeValve(samples) {
+function calibrationRows(samples, paired = false) {
   const rows = []
   const fail = reason => ({rows, valve:null, reason})
   const error = archiveIssue(samples)
@@ -128,7 +161,7 @@ function analyzeValve(samples) {
   for (let i = 0; i < 7; i++) {
     const start = i * 8000
     const window = samples.filter(s => s[0] >= start + 3500 && s[0] <= start + 7800)
-    const row = measurePlateau(window, true)
+    const row = measurePlateau(window, true, paired && i === 6)
     if (!row.reason) {
       if (row.p > 10) row.reason = '圧力が校正範囲外です'
       else if (i === 6 && row.power !== 100) row.reason = '100%出力の記録が必要です'
@@ -137,12 +170,24 @@ function analyzeValve(samples) {
     }
     rows.push(row)
   }
-  const cap = rows[6]
+  return {rows,reason:''}
+}
+
+function analyzeValve(samples) {
+  const report = calibrationRows(samples)
+  if (report.reason) return report
+  const {rows} = report
   const issue = fullOutputIssue(samples)
   if (issue) {
-    cap.reason = issue
-    return fail(issue)
+    rows[6].reason = issue
+    return {rows, valve:null, reason:issue}
   }
+  return selectValve(rows)
+}
+
+function selectValve(rows, witnesses = null) {
+  const fail = reason => ({rows, valve:null, reason})
+  const cap = rows[6]
   if (cap.reason) return fail('最大出力の測定で'+cap.reason)
   const valid = rows.slice(0, 6).filter(r => !r.reason)
   if (valid.length < 2) return fail('安定して通水した工程が2点以上必要です')
@@ -153,18 +198,68 @@ function analyzeValve(samples) {
         a.power <= 0 || b.power <= a.power || b.power >= 100) continue
     const slope = dp / dq, intercept = a.p - slope * a.q
     if (slope < .05 || slope > 3 || intercept < 1 || intercept > 8) continue
+    if (witnesses) {
+      // Require a second observation near the middle point and a consistent
+      // upper end of the fitted line, not just two independently valid runs.
+      const error = r => Math.abs(r.p - (intercept + slope*r.q))
+      if (error(cap) > .2 || !witnesses.some(r => !r.reason &&
+          Math.abs(r.q-b.q) <= .15*b.q && Math.abs(r.power-b.power) <= 8 &&
+          Math.abs(r.p-b.p) <= .2 && error(r) <= .2)) continue
+    }
     // Prefer a low and a mid-flow point, away from the noisy cracking region.
     const cost = Math.abs(a.q - 1) + Math.abs(b.q - 2.5)
     if (cost >= score) continue
     score = cost
     pair = [a,b]
   }
-  if (!pair) return fail('圧力・流量・出力の増加と測定間隔を確認してください')
+  if (!pair) return fail(witnesses ? '2件の中流量点と最大出力の整合性を確認できません' :
+    '圧力・流量・出力の増加と測定間隔を確認してください')
   const [a,b] = pair
   a.selected = b.selected = cap.selected = true
   const valve = {p1:a.p, q1:a.q, u1:a.power, p2:b.p, q2:b.q, u2:b.power,
                  pMax:cap.p, qMax:cap.q}
   return {rows, valve, reason:''}
+}
+
+// The first run supplies BOTH valve points. Its early full-output interval
+// is only a cross-check, never a substitute for the second run's cap.
+function analyzeValvePair(primary, maximum) {
+  const fail = reason => ({rows:[], valve:null, reason})
+  for (const run of [primary,maximum]) {
+    if (!run || run.calibration !== true || run.partial !== false || run.stop !== 'done' ||
+        run.estimates || !Array.isArray(run.samples) || run.count !== run.samples.length)
+      return fail('完了したバルブ校正の履歴を2件選択してください')
+  }
+  const base = calibrationRows(primary.samples)
+  if (base.reason) return base
+  const other = calibrationRows(maximum.samples,true)
+  if (other.reason) return other
+  if (JSON.stringify(primary.samples) === JSON.stringify(maximum.samples))
+    return fail('異なる2件の校正履歴が必要です')
+  const trouble = fullOutputIssue(maximum.samples)
+  if (trouble) return fail(trouble)
+  const cap = other.rows[6]
+  if (cap.reason) return fail('別履歴の最大出力の測定で'+cap.reason)
+  function interval(run,from,to,includeEnd=false) {
+    const z = run.samples.filter(s=>s[0]>=from && (includeEnd ? s[0]<=to : s[0]<to))
+    if (z.length < 2 || z[z.length-1][0]-z[0][0] < to-from-300 ||
+        z.some(([,p,u,g])=>u!==100 || !Number.isFinite(p) || p<0 || p>10 ||
+          !Number.isFinite(g) || g< -1 || g>3000)) return null
+    const q = rate(z,3)
+    const mean = k => z.reduce((sum,s)=>sum+s[k],0)/z.length
+    const t = mean(0), g = mean(3)
+    if (q < .1 || q > 15 || z.some((s,i)=>i && s[3]<z[i-1][3]-.3) ||
+        Math.sqrt(z.reduce((sum,s)=>sum+(s[3]-g-q*(s[0]-t)/1000)**2,0)/z.length) > .1+.15*q)
+      return null
+    return {p:mean(1),q}
+  }
+  const early = interval(primary,48500,52000)
+  const before = interval(maximum,48500,52000), after = interval(maximum,53000,55800,true)
+  const agrees = (a,b) => a && b && Math.abs(a.p-b.p) <= .2 && Math.abs(a.q-b.q) <= cap.q*.1
+  if (!agrees(before,after) || !agrees(before,cap) || !agrees(after,cap))
+    return fail('最大出力の前後で圧力または流量が変わっています')
+  if (!agrees(early,cap)) return fail('2件の最大出力時の圧力または流量が一致しません')
+  return selectValve([...base.rows.slice(0,6),cap],other.rows.slice(0,6))
 }
 
 // A separate loaded run is necessary. Never infer pump capacity under load
@@ -180,4 +275,4 @@ function analyzeLoad(samples) {
   return measurePlateau(full.filter(s => s[0] >= end - 4150))
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeLoad}
+if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad}

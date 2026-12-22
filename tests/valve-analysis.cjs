@@ -119,3 +119,50 @@ for (const bad of [null, [], loaded.slice(0,80), archive([[8,2,98]]),
 loaded[147][3] = null
 assert(analyzeLoad(loaded).reason)
 console.log('Valve analysis OK: stable plateaus, pair selection, cap, separate load, invalid data')
+
+// Pair two completed free-flow runs. Neither run by itself establishes
+// all three points; only the last stage is drawn from the second one.
+const {analyzeValvePair} = require('../scripts/valve-analysis.js')
+const record = samples => ({calibration:true,partial:false,stop:'done',count:samples.length,samples})
+const source = record(pulsing.map(([t,p,u,g]) => t>=48000 && t<56000
+  ? [t,5.55,u,g - 4*Math.max(t-53000,0)/1000] : [t,p,u,g]))
+const cap = record(pulsing.map(([t,p,u,g]) => t>=48000 && t<56000
+  ? [t,5.6+.56*Math.sin(t*2*Math.PI/1000)+(t%100 ? .34 : -.34),u,g] : [t,p,u,g]))
+reject(source.samples)
+reject(cap.samples)
+const combined = analyzeValvePair(source,cap)
+assert(combined.valve,combined.reason)
+near(combined.valve.q1,2.5)
+near(combined.valve.q2,4.4)
+near(combined.valve.qMax,6.1)
+const rawCap=cap.samples.filter(r=>r[0]>=51500 && r[0]<=55800)
+assert.equal(combined.valve.pMax,+(rawCap.reduce((sum,s)=>sum+s[1],0)/rawCap.length).toFixed(4))
+assert(combined.rows[6].alternating && combined.rows[6].sd>.5)
+assert.deepEqual(combined.rows.map((r,i)=>r.selected ? i+1 : 0).filter(Boolean),[2,4,7])
+assert.deepEqual(analyzeValvePair(source,cap), combined)
+function noPair(first,second) {
+  const a=analyzeValvePair(first,second)
+  assert.equal(a.valve,null)
+  assert(a.reason && !a.rows.some(row=>row.selected))
+}
+noPair(cap,source)
+noPair(cap,JSON.parse(JSON.stringify(cap)))
+for(const bad of [undefined,{samples:[]},{calibration:false},{partial:true},{stop:'stop'},{estimates:true},{count:1}]) {
+  noPair(bad && {...source,...bad},cap)
+  noPair(source,bad && {...cap,...bad})
+}
+for (const corrupt of [
+  row=>{if(row[0]===49600)row[3]=null},
+  row=>{if(row[0]===54000)row[2]=97},
+  row=>{if(row[0]===54000)row[1]+=2},
+  row=>{if(row[0]>=48000)row[1]+=.4},
+  row=>{if(row[0]>=48000 && row[0]<52000)row[1]+=.5},
+  row=>{if(row[0]>=53000)row[3]-=2*(row[0]-53000)/1000},
+  row=>{if(row[0]>=51500)row[1]=5.6+.75*Math.sin(row[0]*2*Math.PI/1000)},
+  row=>{if(row[0]<48000)row[3]=0},
+]) {
+  const broken=JSON.parse(JSON.stringify(cap))
+  broken.samples.forEach(corrupt)
+  noPair(source,broken)
+}
+console.log('Two free-flow records: alternating cap, matching and inconsistent runs OK')
