@@ -25,9 +25,11 @@
     const samples=Array.from({length:steps.length*160+1},(_,i)=>sampleAt(i*50,steps))
     return {name,calibration,samples,count:samples.length,stop:'done',partial:false,demo:true,final_g:samples.at(-1)[3]}
   }
-  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]])}
+  const ripple=example('模擬負荷・脈動',[[11.5,100,2.1],[11.5,100,2.1]])
+  for(const row of ripple.samples)row[1]+=.38*Math.sin(row[0]*2*Math.PI/1000)
+  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]]),3:ripple}
   const now=()=>Math.round(performance.now())
-  let n=0,saved=2,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
+  let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
   let phaseStart=0,from=0,previousPower=0,estimates=false
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]

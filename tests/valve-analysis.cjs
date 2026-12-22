@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const {analyzeValve, analyzeLoad} = require('../scripts/valve-analysis.js')
+const {analyzeValve, analyzeLoad, analyzeLoadTrial} = require('../scripts/valve-analysis.js')
 
 // Nominal 20 Hz recording, 5 Hz weight updates rounded to 0.1 g, a 3 s
 // post-stop tail and pressure transients at the start of each stage.
@@ -119,6 +119,42 @@ for (const bad of [null, [], loaded.slice(0,80), archive([[8,2,98]]),
 loaded[147][3] = null
 assert(analyzeLoad(loaded).reason)
 console.log('Valve analysis OK: stable plateaus, pair selection, cap, separate load, invalid data')
+
+// A slow pressure ripple with a steady mean and staircase scale updates.
+// Earlier pressure buildup and later drainage must not enter the estimate.
+const trial = Array.from({length:201},(_,i)=>[
+  i*50, i<40 ? i/4 : 10+.4*Math.sin(i*Math.PI/10), 100, Math.floor(i/4)*.5
+])
+const withDrainage = trial.concat([[10050,10,0,26],[10100,9,0,28],[10150,9,0,null]])
+const preview = analyzeLoadTrial(withDrainage)
+assert.equal(preview.reason,'')
+assert.equal(preview.startMs,2000)
+assert.equal(preview.endMs,10000)
+assert(preview.pulsing && preview.sd>.16)
+near(preview.p,10)
+near(preview.q,2.5)
+assert.equal(preview.power,100)
+assert.deepEqual(analyzeLoadTrial(trial.slice(40)),preview)
+assert.match(analyzeLoadTrial(trial.slice(41)).reason,/8秒/)
+assert.match(analyzeLoad(withDrainage).reason,/圧力が安定/)
+assert.equal(analyzeLoad(withDrainage).issue,'pressure')
+for (const bad of [
+  undefined, [], [[null]], trial.filter(r=>r[0]<9500 || r[0]>=9650),
+  trial.map(([t,p,u,g])=>[t,p,t===500 ? 0 : u,g]),
+  trial.map(([t,p,u,g])=>[t,p,99,g]),
+  trial.map(([t,p,u,g])=>[t,t===200 ? null : p,u,g]),
+  trial.map(([t,p,u,g])=>[t,t===9950 ? 13.1 : p,u,g]),
+  trial.map(([t,p,u,g])=>[t,p,u,t===2500 ? null : g]),
+  trial.map(([t,p,u,g])=>[t,p,u,t===9950 ? g-2 : g]),
+  trial.map(([t,p,u,g])=>[t,p,u,Math.min(g,20)]),
+  trial.map(([t,p,u,g])=>[t,p+.15*t/1000,u,g])
+]) assert(analyzeLoadTrial(bad).reason)
+// Low overall scatter alone can hide a shift between the two halves.
+for(const bad of [
+  trial.map(([t,p,u,g])=>[t,t<6000 ? 10 : 10.26,u,g]),
+  trial.map(([t,p,u,g])=>[t,10,u,g-.4*Math.max(0,t-6000)/1000])
+]) assert.match(analyzeLoadTrial(bad).reason,/前半と後半/)
+console.log('Load preview OK: final eight seconds, ripple, drift, uninterrupted output and strict isolation')
 
 // Pair two completed free-flow runs. Neither run by itself establishes
 // all three points; only the last stage is drawn from the second one.

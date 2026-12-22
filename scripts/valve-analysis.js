@@ -117,7 +117,7 @@ function measurePlateau(points, allowRipple = false, pairedCap = false) {
                           sd:rounded(sd), pulsing:!reason && pulsing, alternating})
   if (q < .1 || q > 15) return row('流量が不足または範囲外です')
   if (!ok && !alternating)
-    return row('圧力が安定していません')
+    return {...row('圧力が安定していません'), issue:'pressure'}
   if (points.some(s => !s[2] || Math.abs(s[2] - power) > 12))
     return row('出力が安定していません')
   let lastChange = points[0][0]
@@ -264,7 +264,7 @@ function analyzeValvePair(primary, maximum) {
 
 // A separate loaded run is necessary. Never infer pump capacity under load
 // from the pressure steps of the free-flow calibration.
-function analyzeLoad(samples) {
+function fullLoadInterval(samples) {
   const error = archiveIssue(samples)
   if (error) return emptyPlateau(error)
   const full = samples.filter(s => s[2] === 100)
@@ -272,7 +272,35 @@ function analyzeLoad(samples) {
   const start = full[0][0], end = full[full.length-1][0]
   if (samples.some(s => s[0] > start && s[0] < end && s[2] !== 100))
     return emptyPlateau('100%出力の区間を1つだけ含む記録を選択してください')
-  return measurePlateau(full.filter(s => s[0] >= end - 4150))
+  return {full,start,end}
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad}
+function analyzeLoad(samples) {
+  const run = fullLoadInterval(samples)
+  if (run.reason) return run
+  return measurePlateau(run.full.filter(s => s[0] >= run.end - 4150))
+}
+
+// Preview only. A stable cup flow cannot establish that the bypass is closed.
+// End at the last 100% sample even if a different window would fit better.
+function analyzeLoadTrial(samples) {
+  const run = fullLoadInterval(samples)
+  if (run.reason) return run
+  const {full,start,end} = run
+  if (end-start < 8000) return emptyPlateau('100%出力の記録が8秒未満です')
+  if (full.some(([,p,,g]) => !Number.isFinite(p) || p<0 || p>13 ||
+      !Number.isFinite(g) || g< -1 || g>3000))
+    return emptyPlateau('圧力または重量が欠損・範囲外です')
+  const tail = full.filter(s => s[0] >= end-8000)
+  const point = measurePlateau(tail,true)
+  if (point.reason) return point
+  const first = tail.filter(s => s[0] < end-4000)
+  const last = tail.filter(s => s[0] >= end-4000)
+  const pressure = rows => rows.reduce((sum,s) => sum+s[1],0)/rows.length
+  if (Math.abs(pressure(first)-pressure(last)) > .2 ||
+      Math.abs(rate(first,3)-rate(last,3)) > .1*point.q)
+    return emptyPlateau('前半と後半の4秒間で圧力または流量が変わっています')
+  return {...point,startMs:tail[0][0],endMs:end}
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad, analyzeLoadTrial}

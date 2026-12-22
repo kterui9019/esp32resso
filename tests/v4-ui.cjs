@@ -45,7 +45,6 @@ const path=require('node:path')
         if(opt?.method==='POST')window.fitPosts++
         const second=path==='/shot?id=3'
         const response=await mock(second?'/shot?id=1':path,opt)
-        if(path==='/shots')return new Response(JSON.stringify([...(await response.json()),3]))
         if(!second&&path!=='/shot?id=1')return response
         const data=await response.json()
         for(const s of data.samples){

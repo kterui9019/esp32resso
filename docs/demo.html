@@ -95,6 +95,13 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 #calRefresh{white-space:nowrap}#saveHydro{background:var(--orange);color:#24170b}
 #hydro .grid button,#hydro .row button{font-size:14px;padding:8px}
 #curve{height:175px}#modelInfo,#fitNotice,#hydroMsg{color:#ffca89}
+#trialPanel{border:1px solid #465461;padding:12px;margin:12px 0;border-radius:12px;background:#13191f}
+#trialPanel h3{margin:0 0 6px;font-size:15px}#trialPanel input{padding:0;min-height:32px;margin:2px auto}
+#trialPanel output{float:right;color:var(--light);font-weight:650}
+#trialPanel .grid div{font-size:12px;color:var(--muted)}
+#trialPanel .grid b{display:block;color:var(--light);font-size:18px}
+#trialPanel .key{gap:8px}#trialReadout{min-height:2.8em}
+#trialImpact{padding:9px 10px;border-radius:8px;background:#222d34;color:#e4f3ff}
 #fitRows p{border-top:1px solid var(--line);padding-top:7px}
 #fitRows b{display:inline-block;min-width:2em}#fitRows small{display:block;margin-top:2px}
 .violet{color:#c4a4ff}#estimates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:0 0 10px;text-align:center}
@@ -183,6 +190,23 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <p>最大出力だけ別の履歴を使う場合は、バルブ・ポンプ・センサーと設定が同じ記録を選びます。低・中流量の2点は上の履歴から取得します。</p>
 <div class="grid"><button id="fitValve">空流しを解析</button><button id="fitLoad">負荷を解析</button></div>
 <p id="fitNotice" role="status"></p>
+<div id="trialPanel" hidden>
+<h3>固定と動的の比較　<span class="gold">試算のみ</span></h3>
+<p id="trialSource"></p>
+<div class="grid"><div>負荷時の平均圧<b id="trialPressure"></b></div><div>カップ流量<b id="trialFlow"></b></div></div>
+<p id="trialSpread"></p>
+<label>比較する履歴（同じ機材・設定）<select id="trialShot"></select></label>
+<div class="key"><span class="blue dash" id="trialFixed">固定</span><span class="mint">動的</span>推定圧 bar</div>
+<canvas id="trialPlot" aria-label="固定補正と動的補正で推定したバルブ下流の圧力"></canvas>
+<label>記録時刻 <output id="trialTime" for="trialCursor"></output><input id="trialCursor" type="range" min="0" max="0" step="1" value="0"></label>
+<p id="trialReadout"></p>
+<small>同じ上流圧と出力履歴から再計算。別の制御で抽出した結果や、粉にかかった実測圧ではありません。推定できない区間は空白です。</small>
+<h3 style="margin-top:16px">2 bar 蒸らしへの影響</h3>
+<label>想定する出力指令 <output id="trialDutyValue" for="trialDuty"></output><input id="trialDuty" type="range" min="1" max="100" value="60"></label>
+<label>負荷測定時の戻り流 <output id="trialRate" for="trialReturn"></output><input id="trialReturn" type="range" min="0" max="2" step="0.1" value="1"></label>
+<p id="trialImpact"></p>
+<small>負荷測定のときだけ戻り水があると仮定した定常計算です。実機の誤差の上限は分かりません。スライダーは比較専用です。</small>
+</div>
 <div id="fitRows"></div>
 <canvas id="curve" hidden aria-label="流量と圧力損失の推定曲線"></canvas>
 <p id="equation"></p>
@@ -191,6 +215,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <div id="valveData" class="grid"></div>
 </details>
 <h3>2　負荷時の独立した測定</h3>
+<p>通常判定で圧力が安定しない場合は、最後の8秒間の平均圧と流量が安定していれば試算を表示します。試算は負荷欄に反映されません。</p>
 <p>空流しとは別に、一定の負荷で出力100%が4秒以上安定した記録を上で選び「負荷を解析」。既知の測定値も入力できます。通常の粉を使ったショット、閉塞・バイパスがある条件は不適切です。測定できない場合は空欄のまま固定補正を使えます。</p>
 <div id="loadData" class="grid"></div>
 <p id="modelInfo"></p>
@@ -255,9 +280,11 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
     const samples=Array.from({length:steps.length*160+1},(_,i)=>sampleAt(i*50,steps))
     return {name,calibration,samples,count:samples.length,stop:'done',partial:false,demo:true,final_g:samples.at(-1)[3]}
   }
-  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]])}
+  const ripple=example('模擬負荷・脈動',[[11.5,100,2.1],[11.5,100,2.1]])
+  for(const row of ripple.samples)row[1]+=.38*Math.sin(row[0]*2*Math.PI/1000)
+  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]]),3:ripple}
   const now=()=>Math.round(performance.now())
-  let n=0,saved=2,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
+  let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
   let phaseStart=0,from=0,previousPower=0,estimates=false
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
@@ -480,7 +507,7 @@ function redraw(){
  }else if(screen==='history'&&stored.length)draw('plot',stored,0,stored.at(-1)[0]||1)
 }
 let masses=[]
-window.onresize=()=>{redraw();if($('hydro').open)showModel()}
+window.onresize=()=>{redraw();if($('hydro').open){showModel();trial.draw()}}
 async function api(path,options={}){
   const response=await fetch(path,{cache:'no-store',...options})
   if(response.status===422)throw Error('校正値・補正後の上限と、圧力 0.1〜13 bar、出力 0〜100%、重量 1〜500 g、滴下補正 0〜10 g と各入力値を確認してください。')
@@ -750,7 +777,7 @@ function measurePlateau(points, allowRipple = false, pairedCap = false) {
                           sd:rounded(sd), pulsing:!reason && pulsing, alternating})
   if (q < .1 || q > 15) return row('流量が不足または範囲外です')
   if (!ok && !alternating)
-    return row('圧力が安定していません')
+    return {...row('圧力が安定していません'), issue:'pressure'}
   if (points.some(s => !s[2] || Math.abs(s[2] - power) > 12))
     return row('出力が安定していません')
   let lastChange = points[0][0]
@@ -897,7 +924,7 @@ function analyzeValvePair(primary, maximum) {
 
 // A separate loaded run is necessary. Never infer pump capacity under load
 // from the pressure steps of the free-flow calibration.
-function analyzeLoad(samples) {
+function fullLoadInterval(samples) {
   const error = archiveIssue(samples)
   if (error) return emptyPlateau(error)
   const full = samples.filter(s => s[2] === 100)
@@ -905,11 +932,222 @@ function analyzeLoad(samples) {
   const start = full[0][0], end = full[full.length-1][0]
   if (samples.some(s => s[0] > start && s[0] < end && s[2] !== 100))
     return emptyPlateau('100%出力の区間を1つだけ含む記録を選択してください')
-  return measurePlateau(full.filter(s => s[0] >= end - 4150))
+  return {full,start,end}
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad}
+function analyzeLoad(samples) {
+  const run = fullLoadInterval(samples)
+  if (run.reason) return run
+  return measurePlateau(run.full.filter(s => s[0] >= run.end - 4150))
+}
+
+// Preview only. A stable cup flow cannot establish that the bypass is closed.
+// End at the last 100% sample even if a different window would fit better.
+function analyzeLoadTrial(samples) {
+  const run = fullLoadInterval(samples)
+  if (run.reason) return run
+  const {full,start,end} = run
+  if (end-start < 8000) return emptyPlateau('100%出力の記録が8秒未満です')
+  if (full.some(([,p,,g]) => !Number.isFinite(p) || p<0 || p>13 ||
+      !Number.isFinite(g) || g< -1 || g>3000))
+    return emptyPlateau('圧力または重量が欠損・範囲外です')
+  const tail = full.filter(s => s[0] >= end-8000)
+  const point = measurePlateau(tail,true)
+  if (point.reason) return point
+  const first = tail.filter(s => s[0] < end-4000)
+  const last = tail.filter(s => s[0] >= end-4000)
+  const pressure = rows => rows.reduce((sum,s) => sum+s[1],0)/rows.length
+  if (Math.abs(pressure(first)-pressure(last)) > .2 ||
+      Math.abs(rate(first,3)-rate(last,3)) > .1*point.q)
+    return emptyPlateau('前半と後半の4秒間で圧力または流量が変わっています')
+  return {...point,startMs:tail[0][0],endMs:end}
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad, analyzeLoadTrial}
+
+// History-only approximation of src/hydraulics.h. No live commands or writes.
+function previewHydraulics(h) {
+  if (!h) return null
+  const {p1,q1,u1,p2,q2,u2,pMax,qMax,pLoad,qLoad} = h
+  if (![p1,q1,u1,p2,q2,u2,pMax,qMax,pLoad,qLoad].every(Number.isFinite) ||
+      !(q1 >= .1 && q2 >= q1+.5 && qMax >= q2 && qMax <= 15 &&
+        p1 > 0 && p2 >= p1+.3 && pMax >= p2 && pMax <= 10 &&
+        u1 > 0 && u1 < u2 && u2 < 100 && pLoad >= pMax+1 && pLoad <= 13 &&
+        qLoad > 0 && qLoad < qMax)) return null
+  const slope = (p2-p1)/(q2-q1), intercept = p1-slope*q1
+  if (slope < .05 || slope > 3 || intercept < 1 || intercept > 8) return null
+  function capacity(p) {
+    const bounded = Math.min(pLoad,Math.max(p1,p))
+    return qLoad+(pLoad-bounded)*(qMax-qLoad)/(pLoad-pMax)
+  }
+  const r1 = q1/capacity(p1), r2 = q2/capacity(p2)
+  if (!(r1 > 0 && r1 < r2 && r2 <= 1)) return null
+  function flow(u,p) {
+    const fraction = u <= u1 ? u/u1*r1 :
+      u <= u2 ? r1+(u-u1)/(u2-u1)*(r2-r1) : r2+(u-u2)/(100-u2)*(1-r2)
+    return fraction*capacity(p)
+  }
+  return {flow,offset:q=>Math.min(pMax,intercept+slope*q)}
+}
+
+// Re-evaluate one recorded trajectory, not how a different controller would
+// change it. Column 1 is already the five-reading average rounded to 0.001 bar.
+// Column 2 holds the command AFTER update(), so filter using the previous row.
+function previewCompensation(h,samples) {
+  const model = previewHydraulics(h)
+  if (!model || !Number.isFinite(h.fixed) || h.fixed < .1 || h.fixed > 10 ||
+      !Array.isArray(samples) || !samples.length || samples.length > 2700) return []
+  const rows = []
+  let previous = 0, last = null, filtered = 0
+  for (const s of samples) {
+    if (!Array.isArray(s) || (s.length !== 4 && s.length !== 7)) return []
+    const [ms,p,u] = s
+    if (!Number.isSafeInteger(ms) || ms < 0 || (last !== null && ms <= last) ||
+        !Number.isInteger(u) || u < 0 || u > 100) return []
+    // Missing samples break the filter state. Never bridge the gap or invent
+    // pressure during the post-stop tail, even if residual pressure is high.
+    if (!Number.isFinite(p) || p < 0 || p >= 14 || (last !== null && ms-last >= 150)) {
+      if (u > 0) return []
+      filtered = 0
+    } else if (last !== null) {
+      const dt = (ms-last)/1000
+      filtered += (model.flow(previous,p)-filtered)*dt/(.3+dt)
+    }
+    const valid = previous > 0 && u > 0
+    const estimate = loss => valid && p > loss ? p-loss : null
+    rows.push([ms,estimate(h.fixed),estimate(model.offset(filtered))])
+    previous = u
+    last = ms
+  }
+  return rows
+}
+
+// Solve the nominal steady-state target at fixed command. Then suppose the
+// load measurement alone omitted returnRate g/s and re-evaluate the pressure
+// loss at that SAME upstream pressure. A scenario, not a bound on puck error.
+function previewTargets(h,target,power,returnRate) {
+  const model = previewHydraulics(h)
+  if (!model || ![target,power,returnRate].every(Number.isFinite) ||
+      target < .1 || target+h.pMax > h.pLoad ||
+      power < 1 || power > 100 || returnRate < 0) return null
+  const alt = previewHydraulics({...h,qLoad:h.qLoad+returnRate})
+  if (!alt) return null
+  // Offset decreases or stays constant with pressure, even for steep fits.
+  let lo = target, hi = target+h.pMax
+  for (let i=0; i<32; i++) {
+    const p = (lo+hi)/2
+    if (p < target+model.offset(model.flow(power,p))) lo = p
+    else hi = p
+  }
+  const upstream = (lo+hi)/2
+  const loss = m => m.offset(m.flow(power,upstream))
+  return {upstream,shift:Math.abs(loss(alt)-loss(model))}
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {previewCompensation,previewTargets}
+
+// Read-only view. Keep provisional values separate from the settings form.
+function createTrialPanel(fetchShot) {
+  const get=id=>document.getElementById('trial'+id)
+  const panel=get('Panel'),shot=get('Shot'),cursor=get('Cursor'),canvas=get('Plot')
+  const fmt=(x,d=2)=>Number.isFinite(x)?x.toFixed(d):'—'
+  let model,rows=[],revision=0
+  function clear(){
+    revision++
+    panel.hidden=true
+    model=null;rows=[]
+    shot.replaceChildren()
+  }
+  function sensitivity(){
+    const power=+get('Duty').value,rate=+get('Return').value
+    get('DutyValue').textContent=power+' %'
+    get('Rate').textContent=fmt(rate,1)+' g/s'
+    const result=previewTargets(model,2,power,rate)
+    get('Impact').textContent=result?
+      '戻り流ゼロとした上流目標は、固定 '+fmt(2+model.fixed)+' bar、動的 '+fmt(result.upstream)+' bar。'+
+      '同じ上流圧・出力で戻り流の仮定を変えたときの動的推定圧の差は '+fmt(result.shift,3)+' bar です。':
+      '2 barの目標または仮定した戻り流がモデルの範囲を超えています。'
+  }
+  function draw(){
+    if(panel.hidden)return
+    const w=canvas.clientWidth,H=canvas.clientHeight,d=Math.min(window.devicePixelRatio||1,3)
+    if(!w||!H)return
+    canvas.width=w*d;canvas.height=H*d
+    if(!rows.length)return
+    const selected=rows[+cursor.value]
+    if(!selected)return
+    const [ms,fixed,dynamic]=selected
+    get('Time').textContent=fmt(ms/1000)+' 秒'
+    get('Readout').textContent='#'+shot.value+'　固定 '+fmt(fixed)+' bar　動的 '+fmt(dynamic)+' bar'+
+      (fixed!=null&&dynamic!=null?'　差 '+fmt(Math.abs(dynamic-fixed))+' bar':'')
+    const c=canvas.getContext('2d'),left=23,right=w-16,top=12,bottom=H-23
+    c.scale(d,d);c.font='11px system-ui'
+    const end=rows.at(-1)[0]||1
+    const high=Math.max(4,Math.ceil(rows.reduce((m,r)=>Math.max(m,r[1]||0,r[2]||0),0)/4)*4)
+    const x=t=>left+t*(right-left)/end, y=p=>bottom-p*(bottom-top)/high
+    for(let i=0;i<=4;i++){
+      const p=i*high/4,t=i*end/4
+      c.fillStyle='#34414a';c.fillRect(left,y(p),right-left,1)
+      c.fillStyle='#a7b1bd';c.textAlign='right';c.fillText(p,left-5,y(p)+4)
+      c.textAlign='center';c.fillText(+(t/1000).toFixed(1)+'s',x(t),H-5)
+    }
+    c.fillStyle='#8695a4';c.fillRect(x(ms),top,1,bottom-top)
+    for(const col of [1,2]){
+      c.beginPath();c.lineWidth=2
+      c.strokeStyle=c.fillStyle=col===1?'#6ecaff':'#61e1ac'
+      c.setLineDash(col===1?[5,4]:[])
+      let gap=true
+      for(const r of rows){
+        if(r[col]==null){gap=true;continue}
+        if(gap)c.moveTo(x(r[0]),y(r[col]))
+        else c.lineTo(x(r[0]),y(r[col]))
+        gap=false
+      }
+      c.stroke()
+      if(selected[col]!=null){c.beginPath();c.arc(x(ms),y(selected[col]),3,0,2*Math.PI);c.fill()}
+    }
+  }
+  async function replay(data){
+    const ticket=++revision,id=shot.value
+    rows=[];canvas.hidden=cursor.disabled=true
+    get('Time').textContent='';get('Readout').textContent='読み込み中…'
+    try{
+      const record=data||await fetchShot(id)
+      if(ticket!==revision)return
+      if(record.partial || record.count!==record.samples?.length)throw Error('完全な履歴を選んでください')
+      rows=previewCompensation(model,record.samples)
+      if(!rows.length)throw Error('この履歴には比較に必要な連続データがありません')
+      let at=rows.length-1
+      while(at>=0&&(rows[at][1]==null||rows[at][2]==null))at--
+      if(at<0)throw Error('両方の圧力を推定できる区間がありません')
+      cursor.max=rows.length-1;cursor.value=at
+      canvas.hidden=cursor.disabled=false
+      draw()
+    }catch(e){
+      if(ticket===revision){rows=[];get('Readout').textContent='#'+id+'　'+e.message}
+    }
+  }
+  function show(h,id,data,point,ids){
+    clear()
+    model={...h,fixed:h.fixed||Math.round(h.p1*100)/100}
+    get('Source').textContent='負荷 #'+id+'　'+fmt(point.startMs/1000)+'〜'+fmt(point.endMs/1000)+' 秒。戻り流は未確認です。設定には反映されません。'
+    get('Pressure').textContent=fmt(point.p)+' bar'
+    get('Flow').textContent=fmt(point.q,4)+' g/s'
+    get('Spread').textContent='圧力の標準偏差 '+fmt(point.sd,3)+' bar。カップに出た流量を使った暫定値です。'
+    get('Fixed').textContent='固定 '+fmt(model.fixed)+(h.fixed?'':'（低流量点）')
+    for(const key of ids)shot.add(new Option('ショット #'+key,key))
+    shot.value=String(id)
+    get('Duty').value=60;get('Return').value=1
+    panel.hidden=false
+    sensitivity();replay(data)
+  }
+  cursor.oninput=draw
+  shot.onchange=()=>replay()
+  get('Duty').oninput=get('Return').oninput=sensitivity
+  return {show,draw,clear}
+}
 // END ANALYZER
+const trial=createTrialPanel(async id=>(await api('/shot?id='+id)).json())
 const calKeys=['p1','q1','u1','p2','q2','u2','pMax','qMax','pLoad','qLoad']
 const names=['低流量点 bar','低流量点 g/s','出力① %','中流量点 bar','中流量点 g/s','出力② %','空流し最大 bar','最大時 g/s','負荷時 bar','負荷時 g/s']
 const num=(x,n=2)=>Number.isFinite(x)?x.toFixed(n):'—'
@@ -919,11 +1157,12 @@ for(const [i,key] of calKeys.entries()){
   l.textContent=names[i];l.append(input)
   $(i<8?'valveData':'loadData').append(l)
   input.oninput=()=>{
-    if(i<8){$('pLoad').value=$('qLoad').value='';$('fitRows').replaceChildren()}
+    clearFit()
+    if(i<8)$('pLoad').value=$('qLoad').value=''
     showModel()
   }
 }
-$('fixed').oninput=showModel
+$('fixed').oninput=()=>{clearFit();showModel()}
 function candidate(){
   return Object.fromEntries(['fixed',...calKeys].map(k=>[k,$(k).validity.badInput?NaN:+$(k).value]))
 }
@@ -983,12 +1222,13 @@ function loadModel(){
   $('hydroState').textContent=[h.fixed?'固定 '+num(h.fixed)+' bar':'',h.pLoad?'動的利用可':h.pMax?'空流し済み':''].filter(Boolean).join(' · ')||'未校正'
   for(const k of ['fixed',...calKeys])$(k).value=h[k]||''
   $('example').hidden=cfg.profiles.length>=8||!(h.fixed||h.pLoad)
-  $('fitRows').replaceChildren();$('fitNotice').textContent=''
+  clearFit()
   showModel()
 }
 let fitVersion=0
 function clearFit(){
   fitVersion++
+  trial.clear()
   $('fitRows').replaceChildren();$('fitNotice').textContent=''
 }
 async function refreshCal(){
@@ -1020,6 +1260,18 @@ async function fit(load){
       if(data.calibration)throw Error('空流しとは別の負荷記録を選択してください')
       if(data.estimates)throw Error('補正を使っていない負荷測定の記録が必要です')
       const r=analyzeLoad(data.samples)
+      if(r.issue==='pressure' && data.partial===false && data.count===data.samples.length){
+        const point=analyzeLoadTrial(data.samples)
+        if(point.reason)throw Error(r.reason+'。8秒の試算でも '+point.reason)
+        const h={...candidate(),pLoad:point.p,qLoad:point.q}
+        if(!h.pMax)throw Error('先に同条件の空流しを解析してください')
+        const why=modelIssue(h)
+        if(why)throw Error(why)
+        const ids=Array.from($('calShot').options,o=>o.value).filter(Boolean)
+        trial.show(h,id,data,point,ids)
+        $('fitNotice').textContent='通常判定では圧力の揺れが大きいため、末尾8秒で試算しました。入力値は変更していません。'
+        return
+      }
       if(r.reason)throw Error(r.reason)
       if(!confirm('ショット #'+id+' は、粉を使わず、一定の負荷でバイパス流のない独立した測定ですか？'))return
       $('pLoad').value=r.p;$('qLoad').value=r.q
