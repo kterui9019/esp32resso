@@ -270,6 +270,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <p id="notice" role="status"></p></fieldset></details>
 <details id="network"><summary>Wi-Fi とファームウェア更新</summary>
 <div class="row"><p id="netStatus" role="status">接続先を確認しています</p><button id="netRefresh">再確認</button></div>
+<p id="netHint" class="gold" role="status"></p>
 <div id="netLinks" hidden><p>スマホを自宅 Wi-Fi に接続して開いてください。名前で開けないときは IP アドレスを使えます。</p>
 <a id="netHost" href="http://espresso.local/" rel="noreferrer">espresso.local</a>
 <a id="netAddress" rel="noreferrer"></a></div>
@@ -765,7 +766,23 @@ function clearNetwork(){
   $('updateAck').checked=false
   if(!uploading)$('updateFile').value=''
 }
-async function readNetwork(retries=0){
+function wifiHint({wifiState,wifiReason,attempts}){
+  if(wifiState==='applying')return '設定を反映しています。'
+  if(wifiState==='connecting')return 'ルーターに接続中です。'
+  if(wifiState==='waiting_ip')return 'ルーターに接続しました。IP アドレスを取得できない状態が続く場合は、ルーターの DHCP 設定を確認してください。'
+  if(wifiState==='ip_conflict')return '本体と自宅のネットワークが重複しています。192.168.4.x を使わない Wi-Fi を選んでください。'
+  if(wifiState==='start_failed')return '接続を開始できませんでした。自動再試行後に「再確認」を押してください。'
+  if(wifiState!=='failed')return ''
+  const hint={
+    201:'接続先が見つかりません。2.4 GHz の SSID と電波の強さを確認してください。',
+    202:'認証に失敗しました。パスワードとルーターの WPA2 設定を確認してください。',
+    203:'ルーターへの接続に失敗しました。接続台数の上限やアクセス制限を確認してください。'
+  }[wifiReason]||([15,204].includes(wifiReason)?
+    '鍵の交換がタイムアウトしました。パスワードと電波の強さを確認してください。':
+    '接続できません。ルーターの状態と電波の強さを確認してください。')
+  return hint+(wifiReason?'（理由 '+wifiReason+'）':'')+(attempts?'　試行 '+attempts+' 回':'')
+}
+async function readNetwork(retries=10){
   if(!networkEnabled||netBusy||uploading||!$('network').open)return
   clearTimeout(netPoll)
   netBusy=true;networkButtons()
@@ -773,12 +790,14 @@ async function readNetwork(retries=0){
     const r=await fetch('/network',{cache:'no-store'})
     if(!r.ok)throw Error()
     netInfo=await r.json()
-    const {ap,connected,configured,ip,mdns,build}=netInfo
+    const {ap,configured,ip,mdns,build}=netInfo
+    const connected=netInfo.connected&&netInfo.wifiState!=='ip_conflict'
     $('apControls').hidden=!ap
     $('netHelp').hidden=ap
     $('netManage').hidden=!configured
     if(!ap||!configured)hideCode()
     $('netStatus').textContent=(ap?'本体に直接接続':'自宅 Wi-Fi 経由')+'\n自宅 Wi-Fi　'+(connected?'接続済み':configured?'未接続':'未設定')
+    $('netHint').textContent=ap&&configured&&!connected?wifiHint(netInfo):''
     $('netLinks').hidden=!connected
     $('netHost').hidden=!mdns
     $('netAddress').hidden=!connected||!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)
@@ -789,10 +808,17 @@ async function readNetwork(retries=0){
     $('buildInfo').textContent='現在のビルド　'+build
   }catch{
     netInfo=null
+    $('netHint').textContent=''
+    $('netLinks').hidden=true
     $('netStatus').textContent='接続を確認し、画面を再読み込みしてログインし直してください。'
   }finally{
     netBusy=false;networkButtons()
-    if(retries>0&&$('network').open&&!netInfo?.connected)netPoll=setTimeout(()=>readNetwork(retries-1),3000)
+    // Cover the station's 30 s retry without interrupting edits or OTA.
+    if(retries>0&&$('network').open&&(!netInfo||(netInfo.ap&&netInfo.configured&&!netInfo.connected&&netInfo.wifiState!=='ip_conflict'))){
+      netPoll=setTimeout(()=>{
+        if(!$('network').querySelector('input:focus')&&!$('updateFile').files.length)readNetwork(retries-1)
+      },4000)
+    }
   }
 }
 $('network').ontoggle=()=>{
@@ -840,7 +866,7 @@ async function networkPost(path,params){
   }finally{
     $('join').reset();$('key').value=''
     netBusy=false;networkButtons()
-    if(path==='/network')netPoll=setTimeout(()=>readNetwork(forget?0:6),1500)
+    if(path==='/network')netPoll=setTimeout(()=>readNetwork(forget?0:10),1500)
   }
 }
 $('form').onsubmit=e=>{e.preventDefault();networkPost('/password',{key:$('key').value})}

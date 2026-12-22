@@ -3,6 +3,7 @@
 #include <esp_wifi.h>
 #include <esp_netif.h>
 #include "access.h"
+#include "wifi_diagnostics.h"
 
 namespace home {
 struct Config {
@@ -28,7 +29,15 @@ struct Config {
 // Wi-Fi SDK persistence stays off, including on failed attempts.
 static Config config;
 static bool changing=false, mdns=false, apReady=false;
-static uint32_t changedAt=0, attemptedAt=0;
+static uint32_t changedAt=0;
+static StationDiagnostics station;
+static void stationEvent(arduino_event_t* event) {
+  if (event->event_id==ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
+    station.disconnected(event->event_info.wifi_sta_disconnected.reason);
+  else if (event->event_id==ARDUINO_EVENT_WIFI_STA_GOT_IP)
+    station.gotIp();
+}
+static bool associated() { return WiFi.getStatusBits() & STA_CONNECTED_BIT; }
 static bool read(const char* path, Config& out) {
   File f=SPIFFS.open(path,"r");
   StaticJsonDocument<512> d;
@@ -59,15 +68,23 @@ static bool store(const Config& next) {
   }
   SPIFFS.remove("/lan.bak");
   config=next;
+  station.reset();
   changing=true;
   changedAt=millis();
   return true;
 }
 static void join() {
-  attemptedAt=millis();
+  station.trying(millis());
   WiFi.setAutoReconnect(false);
   WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
-  WiFi.begin(config.ssid.c_str(),config.key.c_str());
+  // On retries, consider other radios advertising the same SSID.
+  WiFi.setScanMethod(station.attempts>1?WIFI_ALL_CHANNEL_SCAN:WIFI_FAST_SCAN);
+  // begin() returns the current asynchronous status, possibly left over
+  // from an earlier attempt. Do not interpret that as a bad password.
+  const auto before=WiFi.status();
+  const auto result=WiFi.begin(config.ssid.c_str(),config.key.c_str());
+  if ((result==WL_CONNECT_FAILED && before!=WL_CONNECT_FAILED) ||
+      !(WiFi.getMode() & WIFI_STA)) station.failedToStart();
 }
 static void begin(bool mounted, const String& password) {
   if (mounted) {
@@ -76,14 +93,20 @@ static void begin(bool mounted, const String& password) {
     if (SPIFFS.exists("/lan.json") && !read("/lan.json",config)) config=Config{};
   }
   WiFi.persistent(false);
+  WiFi.onEvent(stationEvent);
   WiFi.mode(config.valid()?WIFI_AP_STA:WIFI_AP);
   apReady=WiFi.softAP("espresso",password.c_str());
   if (!apReady) WiFi.softAPdisconnect(true);
   if (config.valid()) join();
 }
+static bool addressConflict() {
+  if (!apReady || WiFi.status()!=WL_CONNECTED) return false;
+  const auto ip=WiFi.localIP();
+  return ip[0]==192 && ip[1]==168 && ip[2]==4;
+}
 static bool connected() {
   return !changing && config.valid() && WiFi.status()==WL_CONNECTED &&
-         uint32_t(WiFi.localIP())!=0 && WiFi.localIP()!=WiFi.softAPIP();
+         uint32_t(WiFi.localIP())!=0 && !addressConflict();
 }
 // Run in the main loop while idle. Switching the station can also move
 // the AP to a different radio channel. Keep the AP for recovery.
@@ -94,6 +117,7 @@ static void service(uint32_t now) {
     if (mdns) { MDNS.end(); mdns=false; }
     WiFi.disconnect(false,false);
     WiFi.mode(config.valid()?WIFI_AP_STA:WIFI_AP);
+    station.reset();
     if (config.valid()) join();
     changing=false;
   } else if (connected()) {
@@ -104,8 +128,9 @@ static void service(uint32_t now) {
         MDNS.addService("http","tcp",80);
       }
     }
-  } else if (config.valid() && now-attemptedAt>=30000) {
-    join();
+  } else {
+    if (mdns) { MDNS.end(); mdns=false; lastDiscovery=0; }
+    if (config.valid() && station.retry(now,associated())) join();
   }
 }
 static bool apClient(AsyncWebServerRequest* r) {
