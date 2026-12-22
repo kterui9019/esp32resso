@@ -14,14 +14,15 @@
   const trialProfile={name:'暫定 2 bar 蒸らし',steps:[
     {...phase('蒸らし',2,8),mode:'dynamic'},{...phase('休止',0,5),bar:false},phase('抽出',9,30,false,35)
   ]}
-  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,trialModes:true}
-  const profileAt=i=>i===9?plans.trialProfile:i===8?calibrationProfile:profiles[i]
+  const loadProfile={name:'負荷測定',loadTest:true,steps:[{...phase('負荷測定',100,20),bar:false}]}
+  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,trialModes:true}
+  const profileAt=i=>i===10?loadProfile:i===9?plans.trialProfile:i===8?calibrationProfile:profiles[i]
   const usesTrial=plan=>plan?.steps.some(s=>s.mode==='trial')
   const corrected=s=>['fixed','dynamic','trial'].includes(s.mode)
   const modelFor=(mode,id)=>mode==='trial'||id===9?plans.trial?.hydraulics:plans.hydraulics
   function validTrial({source,maxSource,loadSource,hydraulics:h}={}){
-    return [source,maxSource,loadSource].every(id=>Number.isInteger(id)&&id>0&&id<=0xffffffff)&&
-      source!==loadSource&&maxSource!==loadSource&&previewHydraulics(h)&&
+    return [source,maxSource,loadSource].every(id=>id==='json'||(Number.isInteger(id)&&id>0&&id<=0xffffffff))&&
+      (loadSource==='json'||(source!==loadSource&&maxSource!==loadSource))&&previewHydraulics(h)&&
       !('fixed' in h)&&h.pMax+2<=h.pLoad
   }
   function validProfile(plan,id){
@@ -38,19 +39,20 @@
   }
   // Synthetic plateaus [bar, command %, g/s]. No parameters are pre-applied.
   const valve=[[4,23,0],[4.5,31,.4],[5,42,1.2],[5.5,52,2],[6,65,2.8],[6.5,81,3.6],[6.8,100,4.2]]
+  const load=[[11.5,100,2.1]]
   function sampleAt(ms,steps) {
     const i=Math.min(Math.floor(ms/8000),steps.length-1)
     const [pressure,power,q]=steps[i]
     const prior=steps.slice(0,i).reduce((g,row)=>g+8*row[2],0)
     return [ms,pressure,power,Math.round((prior+q*(ms-i*8000)/1000)*10)/10]
   }
-  function example(name,steps,calibration=false) {
-    const samples=Array.from({length:steps.length*160+1},(_,i)=>sampleAt(i*50,steps))
+  function example(name,steps,calibration=false,duration=steps.length*8000) {
+    const samples=Array.from({length:duration/50+1},(_,i)=>sampleAt(i*50,steps))
     return {name,calibration,samples,count:samples.length,stop:'done',partial:false,demo:true,final_g:samples.at(-1)[3]}
   }
-  const ripple=example('模擬負荷・脈動',[[11.5,100,2.1],[11.5,100,2.1]])
+  const ripple=example('負荷測定',load,false,20000)
   for(const row of ripple.samples)row[1]+=.38*Math.sin(row[0]*2*Math.PI/1000)
-  const shots={1:example('バルブ校正',valve,true),2:example('模擬負荷',[[11.5,100,2.1]]),3:ripple}
+  const shots={1:example('バルブ校正',valve,true),2:example('負荷測定',load,false,20000),3:ripple}
   const now=()=>Math.round(performance.now())
   let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
   let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false
@@ -65,7 +67,7 @@
       if(opt.method==='POST'){
         const x=JSON.parse(opt.body.get('change'))
         if(x.rev!==plans.rev||start!==null||stopAt!==null)return reply(undefined,409)
-        if((x.op==='save'||x.op==='erase')&&(!Number.isInteger(x.i)||x.i<0||x.i>profiles.length||x.i>=8||x.p?.calibration))return reply(undefined,422)
+        if((x.op==='save'||x.op==='erase')&&(!Number.isInteger(x.i)||x.i<0||x.i>profiles.length||x.i>=8||x.p?.calibration||x.p?.loadTest))return reply(undefined,422)
         if(x.op==='save'){
           if(x.v!==4||!validProfile(x.p,x.i)||
              ((usesTrial(x.p)||usesTrial(profiles[x.i]))&&x.trialModes!==true))
@@ -152,6 +154,8 @@
           }else{stage='手動';power=manual}
           if(plan?.calibration){
             ;[,p,power,g]=sampleAt(Math.min(elapsed,56000),valve)
+          }else if(plan?.loadTest){
+            ;[,p,power,g]=sampleAt(Math.min(elapsed,plan.steps[0].ms),load)
           }else{
             p+=((target??power/8.25)-p)*.17+Math.sin(t/18)*.085
             if(drop!==null&&p>drop&&previousPower>0)puck=p-drop
@@ -167,6 +171,7 @@
           if(stopAt!==null){
             if(t-stopAt>3000){
               shots[++saved]=plan?.calibration&&code==='done'?example(plan.name,valve,true):
+                plan?.loadTest&&code==='done'?example(plan.name,load,false,plan.steps[0].ms):
                 {samples,count:samples.length,final_g:g,stop:code,name:plan?.name||'手動',partial:false,calibration:!!plan?.calibration,estimates,demo:true}
               stopAt=null
             }else{g+=.025;record(t-stopAt+elapsed,p,0,g)}
@@ -190,10 +195,11 @@
         if(!Number.isInteger(d.index)||d.rev!==plans.rev||start!==null||stopAt!==null)return
         const plan=profileAt(d.index)
         if(d.index!==-1&&!validProfile(plan,d.index))return
-        if((plan?.calibration||plan?.steps.some(corrected))&&d.v!==4)return
+        const measuring=plan?.calibration||plan?.loadTest
+        if((measuring||plan?.steps.some(corrected))&&d.v!==4)return
         if((d.index===9||usesTrial(plan))&&d.trialAck!==true)return
-        if(plan?.calibration&&d.calAck!==true)return
-        if((plan?.calibration||plan?.steps.at(-1).weight)&&Math.abs(g)>.3)return
+        if(measuring&&d.calAck!==true)return
+        if((measuring||plan?.steps.at(-1).weight)&&Math.abs(g)>.3)return
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=0
         previousGoal=null

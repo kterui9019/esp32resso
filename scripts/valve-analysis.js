@@ -303,4 +303,33 @@ function analyzeLoadTrial(samples) {
   return {...point,startMs:tail[0][0],endMs:end}
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad, analyzeLoadTrial}
+// The two-shot workflow accepts only complete dedicated runs. Keep the
+// individual analyzers available for inspecting other recordings manually.
+function fitCalibration(valve, load, maximum = null) {
+  function complete(shot, label, open) {
+    if (!shot || shot.partial !== false || shot.stop !== 'done' || shot.estimates ||
+        !Array.isArray(shot.samples) || shot.count !== shot.samples.length ||
+        (open ? shot.calibration !== true : shot.calibration || shot.name !== '負荷測定'))
+      throw Error(label+'の完了した記録を選んでください')
+    const issue = archiveIssue(shot.samples)
+    if (issue) throw Error(label+'：'+issue)
+    if (shot.samples.some(s => !Number.isFinite(s[1]) || !Number.isFinite(s[3])))
+      throw Error(label+'の圧力または重量が欠けています')
+  }
+  complete(valve, '空流し', true)
+  if (maximum) complete(maximum, '最大出力用の空流し', true)
+  complete(load, '負荷測定', false)
+  const result = maximum ? analyzeValvePair(valve, maximum) : analyzeValve(valve.samples)
+  if (!result.valve) throw Error('空流し：'+result.reason)
+  const full = fullLoadInterval(load.samples)
+  if (full.reason || full.start > 150 || full.end < 19850 || full.end > 20150 ||
+      load.samples.some(s => s[2] !== 0 && s[2] !== 100))
+    throw Error('負荷測定には出力100%で20秒の記録が必要です')
+  let point = analyzeLoad(load.samples)
+  if (point.issue === 'pressure') point = analyzeLoadTrial(load.samples)
+  if (point.reason) throw Error('負荷測定：'+point.reason)
+  if (point.p < result.valve.pMax+2) throw Error('負荷測定の圧力が不足しています')
+  return {...result.valve, pLoad:point.p, qLoad:point.q}
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {analyzeValve, analyzeValvePair, analyzeLoad, analyzeLoadTrial, fitCalibration}

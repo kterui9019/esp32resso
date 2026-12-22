@@ -9,6 +9,7 @@ struct Plans {
   // users add or remove profiles and never takes up an editable slot.
   static constexpr int CalibrationId = 8;
   static constexpr int TrialId = 9;
+  static constexpr int LoadId = 10;
   static_assert(MaxProfiles <= CalibrationId, "reserved calibration profile ID");
   static const Profile& calibrationProfile() {
     static const Profile cal = {
@@ -30,21 +31,26 @@ struct Plans {
        {"抽出",   true,  false, 9, 30000, 35, 0, Basis::Sensor, false}}, false};
     return pre;
   }
+  static const Profile& loadProfile() { return Profile::loadProfile(); }
   struct Trial {
+    // An imported JSON file has no controller shot ID. Zero is the in-memory
+    // representation only. Numeric zero is never a valid input or output.
     uint32_t source = 0, maxSource = 0, loadSource = 0;
     Hydraulics hydraulics;
     bool valid() const {
-      return source && maxSource && loadSource && source != loadSource && maxSource != loadSource &&
+      return (!loadSource || (source != loadSource && maxSource != loadSource)) &&
              trialProfile().allowed(hydraulics);
     }
   } trial;
   const Profile* byId(int id) const {
     if (id == CalibrationId) return &calibrationProfile();
+    if (id == LoadId) return &loadProfile();
     if (id == TrialId && trial.valid()) return &trialProfile();
     return id >= 0 && id < count ? &items[id] : nullptr;
   }
   int indexOf(const Profile* p) const {
     if (p == &calibrationProfile()) return CalibrationId;
+    if (p == &loadProfile()) return LoadId;
     if (p == &trialProfile() && trial.valid()) return TrialId;
     for (int i = 0; i < count; ++i)
       if (p == &items[i]) return i;
@@ -66,8 +72,8 @@ struct Plans {
     return v.is<bool>() && v.as<bool>();
   }
   bool startAllowed(const Profile& p, JsonVariantConst d) const {
-    if ((p.calibration || p.corrected()) && d["v"] != 4) return false;
-    if (p.calibration && !acknowledged(d["calAck"])) return false;
+    if ((p.measurement() || p.corrected()) && d["v"] != 4) return false;
+    if (p.measurement() && !acknowledged(d["calAck"])) return false;
     if ((&p == &trialProfile() || p.usesTrial()) && !acknowledged(d["trialAck"])) return false;
     return allowed(p);
   }
@@ -91,13 +97,23 @@ struct Plans {
     out=h;
     return true;
   }
+  static bool readSource(JsonVariantConst v, uint32_t& id) {
+    if (v.is<const char*>() && v == "json") {
+      id = 0;
+      return true;
+    }
+    if (!v.is<uint32_t>()) return false;
+    id = v.as<uint32_t>();
+    return id > 0;
+  }
+  static void writeSource(JsonObject v, const char* key, uint32_t id) {
+    if (id) v[key] = id;
+    else v[key] = "json";
+  }
   bool readTrial(JsonVariantConst v) {
-    if (!v["source"].is<uint32_t>() || !v["maxSource"].is<uint32_t>() ||
-        !v["loadSource"].is<uint32_t>() || v["hydraulics"].containsKey("fixed")) return false;
     Trial next;
-    next.source = v["source"];
-    next.maxSource = v["maxSource"];
-    next.loadSource = v["loadSource"];
+    if (!readSource(v["source"], next.source) || !readSource(v["maxSource"], next.maxSource) ||
+        !readSource(v["loadSource"], next.loadSource) || v["hydraulics"].containsKey("fixed")) return false;
     if (!readModel(v["hydraulics"], next.hydraulics) || !next.valid()) return false;
     trial = next;
     return true;
@@ -134,6 +150,7 @@ struct Plans {
     JsonArrayConst a = v["steps"].as<JsonArrayConst>();
     if (!name(v["name"], p.name, sizeof p.name) || !a.size() || a.size() > MaxStages) return false;
     if (v.containsKey("calibration") && !v["calibration"].is<bool>()) return false;
+    if (v.containsKey("loadTest") && (!v["loadTest"].is<bool>() || v["loadTest"].as<bool>())) return false;
     p.calibration = v["calibration"] | false;
     p.count = 0;
     uint32_t total = 0;
@@ -196,6 +213,7 @@ struct Plans {
   static void writeProfile(JsonObject v, const Profile& p) {
     v["name"] = p.name;
     if (p.calibration) v["calibration"] = true;
+    if (&p == &loadProfile()) v["loadTest"] = true;
     auto steps = v.createNestedArray("steps");
     for (int k = 0; k < p.count; k++) {
       const auto& s = p.steps[k];
@@ -223,9 +241,9 @@ struct Plans {
     writeModel(h, hydraulics);
     if (trial.valid()) {
       auto v = doc.createNestedObject("trial");
-      v["source"] = trial.source;
-      v["maxSource"] = trial.maxSource;
-      v["loadSource"] = trial.loadSource;
+      writeSource(v, "source", trial.source);
+      writeSource(v, "maxSource", trial.maxSource);
+      writeSource(v, "loadSource", trial.loadSource);
       writeModel(v.createNestedObject("hydraulics"), trial.hydraulics);
     }
     doc["drip"] = drip;
@@ -239,6 +257,7 @@ struct Plans {
     write(doc);
     doc["trialModes"]=true;
     writeProfile(doc.createNestedObject("calibrationProfile"), calibrationProfile());
+    writeProfile(doc.createNestedObject("loadProfile"), loadProfile());
     if (trial.valid()) writeProfile(doc.createNestedObject("trialProfile"), trialProfile());
   }
   bool change(JsonVariantConst d) {

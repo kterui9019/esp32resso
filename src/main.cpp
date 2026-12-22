@@ -404,7 +404,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
       float goal = p.steps[p.count - 1].weight;
       auto reading = scale::get();
       float w = reading.weight(millis());
-      if ((p.calibration || goal > 0) && (reading.error || !isfinite(w) || fabsf(w) > .3f ||
+      if ((p.measurement() || goal > 0) && (reading.error || !isfinite(w) || fabsf(w) > .3f ||
           (goal > 0 && goal <= plans.drip + .5f)))
         return;
     }

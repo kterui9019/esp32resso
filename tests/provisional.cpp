@@ -86,6 +86,47 @@ static void persistence() {
   assert(!doc.containsKey("trial") && !doc.containsKey("trialProfile"));
 }
 
+static void importedSources() {
+  Plans p{};
+  p.defaults();
+  DynamicJsonDocument d(4096), doc(Plans::JsonCapacity);
+  for (const char* key : {"source","maxSource","loadSource"}) {
+    assert(!deserializeJson(d,saveTrial));
+    auto rejected = [&]() { assert(!p.change(d.as<JsonVariantConst>()) && p.rev == 1 && !p.byId(9)); };
+    d["trial"].remove(key); rejected();
+    d["trial"][key] = 0; rejected();
+    d["trial"][key] = -1; rejected();
+    d["trial"][key] = "JSON"; rejected();
+    d["trial"][key] = "json-1"; rejected();
+    d["trial"][key] = true; rejected();
+  }
+  for (int mask=1; mask<8; ++mask) {
+    assert(!deserializeJson(d,saveTrial));
+    d["rev"]=p.rev;
+    const char* keys[] = {"source", "maxSource", "loadSource"};
+    for (int i=0; i<3; ++i) if (mask & (1<<i)) d["trial"][keys[i]]="json";
+    assert(p.change(d.as<JsonVariantConst>()) && p.byId(9));
+    doc.clear();
+    p.write(doc);
+    std::string out;
+    serializeJson(doc,out);
+    Plans loaded{};
+    assert(!deserializeJson(doc,out) && loaded.read(doc.as<JsonVariantConst>()) && loaded.byId(9));
+    doc.clear();
+    loaded.writeResponse(doc);
+    for (int i=0; i<3; ++i) {
+      auto id = doc["trial"][keys[i]];
+      if (mask & (1<<i)) assert(id=="json");
+      else assert(id==i+1);
+    }
+  }
+  assert(!deserializeJson(d,saveTrial));
+  d["rev"]=p.rev;
+  d["trial"]["source"]="json";
+  d["trial"]["loadSource"]=2;
+  assert(!p.change(d.as<JsonVariantConst>()) && p.trial.loadSource==0);
+}
+
 static void sharedTrial() {
   Plans p = configured();
   DynamicJsonDocument d(4096);
@@ -282,6 +323,7 @@ static void startsAndStops() {
 
 int main() {
   persistence();
+  importedSources();
   sharedTrial();
   extendedTrial();
   fullPlans();

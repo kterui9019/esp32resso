@@ -37,7 +37,37 @@ struct Fixture {
   }
 };
 
+static void loadMeasurement() {
+  Fixture f;
+  auto start = [&]() {
+    f.d = dot::State{};
+    f.d.connected = f.d.known = f.d.grams = true;
+    for (int i = 0; i < 3; ++i) f.feed(0);
+    f.pump.begin(1,0,&Profile::loadProfile(),0,0);
+    assert(f.pump.needsScale && f.pump.running() && !f.pump.output);
+  };
+  start();
+  for (unsigned t = 50; t <= 20000; t += 50) {
+    f.feed(t, t < 4000 ? 0 : (t - 4000) / 30);
+    f.tick(t,11.7f);
+    if (t < 20000) assert(f.pump.running() && f.pump.output == 100);
+  }
+  f.stopped("done");
+  start();
+  f.feed(50,4500); f.tick(50,11); f.stopped("calibration");
+  start();
+  f.feed(50,0,true); f.tick(50,11); f.stopped("scaleData");
+  start();
+  f.pump.update(50,14,11,true,0); f.stopped("pressure");
+  start();
+  f.pump.update(50,11,14,true,0); f.stopped("pressure");
+  start();
+  f.d.connected = false;
+  f.tick(50,11); f.stopped("scaleLost");
+}
+
 int main() {
+  loadMeasurement();
   for (bool cal : {true, false}) {
     // Short dips and a multi-frame positive excursion while still near zero.
     // Test both a fresh measurement each tick and repeated controller reads.

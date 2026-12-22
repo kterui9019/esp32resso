@@ -28,6 +28,14 @@ struct Profile {
   int count;
   Stage steps[MaxStages];
   bool calibration;
+  // Only the immutable built-in load run is a measurement. A normal recipe
+  // with the same name or command remains an ordinary recipe.
+  static const Profile& loadProfile() {
+    static const Profile load = {
+      "負荷測定", 1, {{"負荷測定", false, false, 100, 20000, 0, 0, Basis::Sensor, false}}, false};
+    return load;
+  }
+  bool measurement() const { return calibration || this == &loadProfile(); }
   bool corrected() const {
     for(int i=0; i<count; ++i) if(steps[i].mode!=Basis::Sensor) return true;
     return false;
@@ -98,7 +106,7 @@ struct Controller {
     filteredFlow = trialFlow = 0;
     if (p && !p->allowed(hydraulics, trial)) return stop("model", now);
     trialHydraulics = trial && p && p->usesTrial() ? *trial : Hydraulics{};
-    needsScale = p && p->calibration;
+    needsScale = p && p->measurement();
     peak = previousGrams = flowFloor = 0;
     weightSequence = lowSince = flowSince = 0;
     weightSuspect = false;
@@ -159,11 +167,13 @@ struct Controller {
     if (!isfinite(raw) || !isfinite(bar)) return stop("sensor", now);
     if (raw >= 14 || bar >= 14) return stop("pressure", now);
     const float grams = reading.grams;
-    if (profile && profile->calibration && (raw >= 10 || bar >= 10 || reading.stopGrams >= 450))
+    const bool measuring = profile && profile->measurement();
+    if (measuring && (reading.stopGrams >= 450 || (profile->calibration && (raw >= 10 || bar >= 10))))
       return stop("calibration", now);
     if (needsScale && reading.fault) return stop(reading.fault, now);
-    if (profile && profile->calibration && index == 6 && !isfinite(grams)) return stop("scaleData", now);
-    if (needsScale && !profile->calibration && reading.stopGrams >= profile->steps[profile->count - 1].weight - correction - .0001f)
+    // Both full-output measurements require an uninterrupted scale signal.
+    if (measuring && (!profile->calibration || index == 6) && !isfinite(grams)) return stop("scaleData", now);
+    if (needsScale && !measuring && reading.stopGrams >= profile->steps[profile->count - 1].weight - correction - .0001f)
       return stop("weight", now);
     if (needsScale) {
       if (const char* fault = checkWeight(now, reading)) return stop(fault, now);
@@ -189,8 +199,8 @@ struct Controller {
       filtered += (q - filtered) * dt / (.30f + dt);
       return true;
     };
-    if (!profile->calibration && (!sampleFlow(hydraulics, filteredFlow) ||
-                                  !sampleFlow(trialHydraulics, trialFlow))) return stop("model", now);
+    if (!measuring && (!sampleFlow(hydraulics, filteredFlow) ||
+                       !sampleFlow(trialHydraulics, trialFlow))) return stop("model", now);
     const Stage* s = profile->steps + index;
     if (s->weight > 0) {
       if (now - since >= s->duration) return stop("threshold", now);
@@ -223,7 +233,7 @@ struct Controller {
       since = now;
     }
     const auto& h = model(s->mode);
-    flow = !profile->calibration && output>0 && h.dynamicValid()
+    flow = !measuring && output>0 && h.dynamicValid()
            ? (s->mode == Basis::Trial ? trialFlow : filteredFlow) : NAN;
     drop = puck = puckTarget = NAN;
     target = s->ramp ? from + (s->target - from) * ((now - since) / (float)s->duration) : s->target;
