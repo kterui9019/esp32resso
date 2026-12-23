@@ -120,7 +120,7 @@ const path=require('node:path')
     const commands=await starts()
     assert.equal(commands.length,1)
     const {trialAck,index,rev,v,recipeVersion}=commands[0]
-    assert.deepEqual([trialAck,index,rev,v,recipeVersion],[true,4,saved.rev,4,2])
+    assert.deepEqual([trialAck,index,rev,v,recipeVersion],[true,4,saved.rev,4,3])
     assert.deepEqual(await page.evaluate(()=>[frame.pressureMode,frame.puckTarget]),['trial',3])
     await page.click('#stop')
     await page.waitForSelector('#tare:enabled')

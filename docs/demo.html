@@ -64,7 +64,21 @@ canvas{display:block;width:100%;height:clamp(165px,25svh,280px);margin:5px auto}
 .key .dash:before{border-top-style:dashed}
 #manual{padding:8px 2px 0}#speed{margin:0;cursor:pointer;min-width:0;border:0;flex:1;min-height:39px;padding:0}
 .steppers button{width:44px;padding:0;font-size:19px;line-height:1}
-.scale{padding:9px 0 0;flex-wrap:wrap}#ble{overflow-wrap:anywhere;color:var(--blue);flex:1}#goal{white-space:nowrap;font-size:13px;color:var(--blue)}
+.scale{padding:9px 0 0;flex-wrap:wrap}#ble{overflow-wrap:anywhere;color:var(--blue);flex:1}#fixedGoal{white-space:nowrap;font-size:13px;color:var(--blue)}
+#doseRow{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:9px 0 0;font-size:14px;white-space:nowrap}
+#doseRow label{display:flex;align-items:center;gap:5px}
+#dose{width:76px;margin:0;min-height:44px;padding:7px 6px;text-align:center;appearance:textfield;background:var(--panel);color:var(--light)}
+#dose::-webkit-inner-spin-button{appearance:none}
+#dose[aria-invalid=true]{border-color:var(--orange)}
+#ratioValue{color:var(--muted);font-variant-numeric:tabular-nums}
+#goal{color:var(--blue);font-weight:650}
+#finishFields{align-items:end}
+#finishFields select{padding-inline:8px}
+#finishFields.time{grid-template-columns:1fr}
+#finishValue span{display:flex;gap:6px;align-items:baseline}
+#finishPrefix{font-size:16px;color:var(--light);white-space:nowrap}
+#doseRow+.metrics{margin-top:13px}
+@media(max-width:359px){#doseRow{font-size:13px}#dose{width:63px}}
 #desc{display:flex;overflow:auto;gap:5px;margin:10px 0 6px;scrollbar-width:thin}
 #desc div{flex:1 0 55px;min-width:0;text-align:center;overflow-wrap:anywhere;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:6px 2px;color:var(--muted);font-size:12px}
 #desc span{display:block;font-variant-numeric:tabular-nums}#desc b{display:block;font-size:13px;color:var(--light)}#desc div.now{color:var(--orange);border-color:var(--orange);background:#30251b}
@@ -159,6 +173,10 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg><select id="mode" aria-label="抽出モード"><option value="-1">手動</option></select></label>
 <button id="tare" disabled><svg viewBox="0 0 24 24"><path d="M3 7h18M6 7l-3 12h18L18 7M10 12h4"/></svg>風袋引き</button>
 </div>
+<div id="doseRow" hidden>
+<label>粉量<input type="number" id="dose" inputmode="decimal" min="1" max="100" step="0.1" required value="14" aria-label="粉量 g">g</label>
+<span id="ratioValue"></span><span aria-hidden="true" class="blue">→</span><output id="goal" for="dose"></output>
+</div>
 <div class="metrics">
 <div class="mint"><small><span id="valueLabel">実測圧</span><i>bar</i></small><b id="value">—</b></div>
 <div class="blue"><small>重量<i>g</i></small><b id="grams">—</b></div>
@@ -182,7 +200,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <div class="key"><span class="mint" id="pressureKey">上流圧 bar</span><span class="gold">出力 %</span><span class="blue" id="massKey">重量 g</span><span class="dash" id="targetKey">上流目標</span><span class="violet" id="puckKey" hidden>推定パック圧</span></div>
 </div>
 <div>
-<div class="scale"><small id="ble">DOT を検索中</small><span id="goal"></span></div>
+<div class="scale"><small id="ble">DOT を検索中</small><span id="fixedGoal"></span></div>
 <div id="progress" hidden><i></i></div>
 <button id="useGram" hidden>DOT を g に設定して再確認</button>
 <div id="manual"><div class="row"><label for="speed">手動出力</label><b id="percent">0 %</b></div>
@@ -199,9 +217,13 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <fieldset id="editFields">
 <select aria-label="編集するプロファイル" id="editPick"></select>
 <label>プロファイル名<input id="pname" maxlength="20"></label>
+<div id="finishFields" class="grid">
+<label>終了条件<select id="finishKind"><option value="ratio">レシオ</option><option value="weight">固定重量</option><option value="time">時間</option></select></label>
+<label id="finishValue"><b id="finishLabel">粉量と抽出量</b><span><strong id="finishPrefix">1 :</strong><input type="number" id="finishGoal" inputmode="decimal" step=".01" min=".1" max="10" value="2"></span></label>
+</div>
 <div id="steps"></div>
 <p><button id="add">＋ フェーズ</button></p>
-<details id="recipeHelp"><summary>設定のヒント</summary><small>最大8件、各8段階。秒数は合計120秒まで。終了条件が時間以外のときは上限時間です。重量指定は最終段階のみで、目標 − 滴下補正で全体を停止します。</small></details>
+<details id="recipeHelp"><summary>設定のヒント</summary><small>レシオの目標は粉量 × 倍率です。レシオと固定重量では、どの工程でも目標から滴下補正を引いた重量で停止します。最終工程の秒数は上限です。予熱などは「時間」を選びます。最大8件、各8段階、合計120秒まで。</small></details>
 <p class="row"><button id="save">保存</button><button id="copy">複製</button><button id="erase">削除</button></p>
 </fieldset></details>
 <button id="jump">抽出画面に戻る</button></div>
@@ -348,17 +370,17 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 (()=>{
   const phase=(name,value,seconds,ramp=false,weight=0)=>({name,value,ms:seconds*1000,ramp,weight,bar:true,until:0})
   const profiles=[
-    {name:'Balanced 14g',steps:[phase('蒸らし',3,5),phase('昇圧',8.5,4,true),phase('抽出',8.5,8),phase('減圧',6,10,true),phase('仕上げ',6,12,false,28)]},
-    {name:'クラシック 9 bar',steps:[phase('抽出',9,30)]},
-    {name:'プリインフュージョン',steps:[phase('蒸らし',3,8),phase('抽出',9,24)]},
-    {name:'減圧 9 → 6 bar',steps:[phase('抽出',9,12),phase('減圧',6,18,true)]},
+    {name:'Balanced 14g',steps:[phase('蒸らし',3,5),phase('昇圧',8.5,4,true),phase('抽出',8.5,8),phase('減圧',6,10,true),{...phase('仕上げ',6,12),ratio:2}]},
+    {name:'クラシック 9 bar',steps:[{...phase('抽出',9,40),ratio:2}]},
+    {name:'プリインフュージョン',steps:[phase('蒸らし',3,8),{...phase('抽出',9,40),ratio:2}]},
+    {name:'減圧 9 → 6 bar',steps:[phase('抽出',9,12),{...phase('減圧',6,18,true),ratio:2}]},
     {name:'DOT 36 g',steps:[phase('蒸らし',3,8),phase('抽出',9,40,false,36)]}
   ]
   const hydraulics={fixed:0,p1:0,q1:0,p2:0,q2:0,pMax:0,qMax:0,u1:0,u2:0,pLoad:0,qLoad:0}
   const calibrationProfile={name:'バルブ校正',calibration:true,
     steps:Array.from({length:7},(_,i)=>({...phase(i===6?'最大出力':'測定 '+(i+1),i===6?100:4+i*.5,8),bar:i<6}))}
   const loadProfile={name:'負荷測定',loadTest:true,steps:[{...phase('負荷測定',100,20),bar:false}]}
-  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,recipeVersion:2,needsCalibration:false}
+  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,recipeVersion:3,needsCalibration:false}
   const profileAt=i=>i===10?loadProfile:i===8?calibrationProfile:profiles[i]
   const usesTrial=plan=>plan?.steps.some(s=>s.mode==='trial')
   const corrected=s=>['fixed','dynamic','trial'].includes(s.mode)
@@ -387,9 +409,31 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
       (loadSource==='json'||(source!==loadSource&&maxSource!==loadSource))&&previewHydraulics(h)&&
       !('fixed' in h)&&h.pMax+2<=h.pLoad
   }
+  const validInput=(v,min,max,scale)=>Number.isFinite(v)&&v>=min&&v<=max&&
+    Math.abs(v*scale-Math.round(v*scale))<1e-6
+  const validGoal=(g,drip)=>g>=1&&g<=500&&g>drip+.5
+  // Mirror the controller's integer rounding. Never trust a client-supplied goal.
+  function shotTarget(plan,dose){
+    const end=plan?.steps.at(-1)
+    const ratio=end?.ratio
+    let goalGrams=end?.weight||0
+    if(ratio){
+      if(!validInput(dose,1,100,10))return null
+      goalGrams=Math.floor((Math.round(dose*10)*Math.round(ratio*100)+50)/100)/10
+    }
+    if(!goalGrams)return {}
+    if(!validGoal(goalGrams,plans.drip))return null
+    const stopGrams=Number((goalGrams-plans.drip).toFixed(6))
+    return {goalGrams,stopGrams,...(ratio?{ratio,dose}:{})}
+  }
   function validProfile(plan){
     const mode=globalMode(),h=modelFor(mode)
-    return Array.isArray(plan?.steps)&&plan.steps.length>0&&plan.steps.length<=8&&plan.steps.every(s=>{
+    let duration=0
+    return Array.isArray(plan?.steps)&&plan.steps.length>0&&plan.steps.length<=8&&plan.steps.every((s,i)=>{
+      if(!Number.isInteger(s?.ms)||s.ms<500||(duration+=s.ms)>120000)return false
+      if(s.ratio!==undefined&&(!validInput(s.ratio,.1,10,100)||s.weight))return false
+      if(s.weight!==undefined&&s.weight!==0&&(!Number.isFinite(s.weight)||!validGoal(s.weight,plans.drip)))return false
+      if((s.ratio||s.weight)&&i!==plan.steps.length-1)return false
       if(!s||typeof s.bar!=='boolean'||!Number.isFinite(s.value)||
          s.value<(s.bar?0.1:0)||s.value>(s.bar?9:100)||(s.until!==undefined&&s.until!==0))return false
       if(s.extended!==undefined&&typeof s.extended!=='boolean')return false
@@ -418,6 +462,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
   const shots={1:example('バルブ校正',valve,true),2:example('負荷測定',load,false,20000),3:ripple}
   const now=()=>Math.round(performance.now())
   let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
+  let targetMass={}
   let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
@@ -441,7 +486,11 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
             profiles.splice(x.i,1)
           }
         }
-        else if(x.op==='gains')for(const k of ['kp','ki','drip'])plans[k]=x[k]
+        else if(x.op==='gains'){
+          if(!Number.isFinite(x.drip)||x.drip<0||x.drip>10||
+             profiles.some(p=>p.steps.at(-1).weight&& !validGoal(p.steps.at(-1).weight,x.drip)))return reply(undefined,422)
+          for(const k of ['kp','ki','drip'])plans[k]=x[k]
+        }
         else if(x.op==='hydraulics'){
           const h={...hydraulics,...x.hydraulics}
           if(x.v!==4||!x.hydraulics||modelIssue(h))return reply(undefined,422)
@@ -492,7 +541,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
           if(plan){
             let ms=elapsed-phaseStart,s=plan.steps[phaseId]
             if(ms>=s.ms){
-              if(s.weight)halt('threshold')
+              if(s.weight||s.ratio)halt('threshold')
               else if(phaseId===plan.steps.length-1)halt('done')
               else{
                 phaseStart=elapsed
@@ -528,7 +577,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
             if(drop!==null&&p>drop&&previousPower>0)puck=p-drop
             if(elapsed>4700)g+=dt*Math.max(0,p)*.16
           }
-          if(plan?.steps.at(-1).weight&&g>=plan.steps.at(-1).weight-plans.drip)halt('weight')
+          if(targetMass.goalGrams&&g>=targetMass.stopGrams)halt('weight')
           if(elapsed>=120000)halt('time')
           previousPower=power
           previousGoal=puckTarget
@@ -539,7 +588,9 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
             if(t-stopAt>3000){
               shots[++saved]=plan?.calibration&&code==='done'?example(plan.name,valve,true):
                 plan?.loadTest&&code==='done'?example(plan.name,load,false,plan.steps[0].ms):
-                {samples,count:samples.length,final_g:g,stop:code,name:plan?.name||'手動',partial:false,calibration:!!plan?.calibration,estimates,demo:true}
+                {samples,count:samples.length,final_g:g,stop:code,name:plan?.name||'手動',partial:false,calibration:!!plan?.calibration,estimates,demo:true,
+                  ...(targetMass.goalGrams?{target_g:targetMass.goalGrams,stop_g:targetMass.stopGrams}:{}),
+                  ...(targetMass.ratio?{dose_g:targetMass.dose,ratio:targetMass.ratio}:{})}
               stopAt=null
             }else{g+=.025;record(t-stopAt+elapsed,p,0,g)}
           }
@@ -551,13 +602,14 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
           g,ble:'ok',rx:n,wg:n,unit:0,link:'stream',err:0,hz:50,instant:p,startState:run||post?'busy':p>=1?'pressure':'ready',
           sensorV:.5+p/4,zeroV:.5,zRaw:n*6,zLast:642,zSkip:n,zLoss:0,zFault:0,zTest:true,zInit:true,
           ready:!run&&!post&&p<1,owner:run?1:0,elapsed,rec:run||post,post,why:code,token:42,
+          ...(run?{dose:targetMass.dose,goalGrams:targetMass.goalGrams}:{}),
           rev:plans.rev,profileId,phaseId,target,puckTarget,puck,flow,drop,pressureMode
         })})
       },50)
     }
     send(data){
       const d=JSON.parse(data)
-      if(d.cmd==='tare')g=0
+      if(d.cmd==='tare'&&start===null&&stopAt===null)g=0
       if(d.cmd==='start'){
         if(!Number.isInteger(d.index)||d.rev!==plans.rev||start!==null||stopAt!==null)return
         const plan=profileAt(d.index)
@@ -565,7 +617,9 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
         if(d.index!==-1&&(d.v!==4||(!measuring&&(d.recipeVersion!==plans.recipeVersion||!validProfile(plan)))))return
         if(usesTrial(plan)&&d.trialAck!==true)return
         if(measuring&&d.calAck!==true)return
-        if((measuring||plan?.steps.at(-1).weight)&&Math.abs(g)>.3)return
+        const target=shotTarget(plan,d.dose)
+        if(!target||((measuring||target.goalGrams)&&Math.abs(g)>.3))return
+        targetMass=target
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=0
         previousGoal=null
@@ -768,6 +822,10 @@ async function show(id){
   }
   $('detail').hidden=false
   $('name').textContent='ショット #'+id+'　'+(stored[stored.length-1][0]/1000).toFixed(1)+'秒　上流最大 '+stored.reduce((m,r)=>Math.max(m,r[1]),0).toFixed(2)+' bar'+(data.final_g!=null?'　最終 '+data.final_g.toFixed(1)+' g':'')+'　'+(data.name||'')+' '+(reasons[data.stop]||'')
+  if(data.dose_g>0&&data.ratio>0&&data.target_g>0){
+    const final=Number.isFinite(data.final_g)?' · 実績 1:'+num(data.final_g/data.dose_g,2):''
+    $('name').textContent+='　粉量 '+Number(data.dose_g.toFixed(1))+' g · 1:'+Number(data.ratio.toFixed(2))+' → 目標 '+Number(data.target_g.toFixed(1))+' g'+final
+  }
   $('download').href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));$('download').download='shot-'+id+'.json'
   redraw();$('detail').scrollIntoView({block:'nearest'})
 }
@@ -801,7 +859,7 @@ $('zero').onclick=async()=>{
   catch(e){$('notice').textContent='校正できません。無負荷でセンサーの接続と出力を確認してください。'}
 }
 let cfg,ws,me=0,frame,requested=0
-const reasons={dry:'通水を確認できず最大出力の前に停止',model:'補正値または上限を確認してください',calibration:'校正の圧力・重量上限で停止',partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'ゼロクロス異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止',
+const reasons={dose:'粉量と抽出目標を確認してください',dry:'通水を確認できず最大出力の前に停止',model:'補正値または上限を確認してください',calibration:'校正の圧力・重量上限で停止',partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'ゼロクロス異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止',
   scaleLost:'DOT 切断で停止',scaleUnit:'DOT の g 表示を確認できず停止',
   scaleOver:'DOT 過負荷で停止',scaleRange:'重量が計測範囲外のため停止',
   scaleTimeout:'重量の更新が600 ms途絶えたため停止',scaleData:'重量データが無効のため停止',
@@ -1953,7 +2011,23 @@ function send(cmd,extra={}){
   if(!ws||ws.readyState!==1||(!fresh()&&cmd!=='stop'))return
   ws.send(JSON.stringify({cmd,t:frame?.t,token:frame?.token,...extra}))
 }
-function dashboard(f,run,own,manual,p,w){
+// Same integer rounding as Profile::goalFor. Only the dose is sent at start.
+function brewGoal(p,f){
+  const end=p?.steps.at(-1),ratio=end?.ratio||0
+  if(!ratio)return {grams:end?.weight||0,ratio:0}
+  const dose=Number($('dose').value)
+  if(f.owner&&f.goalGrams>0)return {grams:Number(f.goalGrams.toFixed(1)),ratio,dose:f.dose}
+  if(!validDecimal(dose,1,100,10))return {ratio,issue:'粉量を1〜100 gの範囲で0.1 g単位で入力してください'}
+  const grams=Math.floor((Math.round(dose*10)*Math.round(ratio*100)+50)/100)/10
+  if(grams>500||grams<1||grams<=cfg.drip+.5)return {ratio,issue:'粉量・レシオと滴下補正を確認してください'}
+  return {ratio,dose,grams}
+}
+function validDecimal(value,min,max,scale){
+  return Number.isFinite(value)&&value>=min&&value<=max&&Math.round(value*scale)/scale===value
+}
+$('dose').oninput=()=>render()
+function dashboard(f,run,own,manual,p,goal){
+ const {grams:w=0,ratio}=goal
  const busy=run||!!requested
  document.body.classList.toggle('running',run)
  $('mode').disabled=busy||!!f.rec||!cfg
@@ -1966,10 +2040,18 @@ function dashboard(f,run,own,manual,p,w){
  $('recipeInfo').hidden=!p
  $('switchView').hidden=busy||!!f.post
  $('switchView').textContent=preview?(trace.length?'前回の抽出に戻る':'実測に戻る'):'目標を見る'
- $('goal').textContent=w?'目標 '+w+' g':''
+ $('doseRow').hidden=!ratio
+ $('dose').disabled=busy||!!f.rec||!ratio||!cfg
+ $('dose').setAttribute('aria-invalid',String(!!goal.issue))
+ if(ratio){
+   const label='目標 '+(w?w+' g':'—')
+   if($('goal').textContent!==label)$('goal').textContent=label
+   $('ratioValue').textContent='1:'+Number(ratio.toFixed(2))
+ }
+ $('fixedGoal').textContent=!ratio&&w?'目標 '+w+' g':''
  $('progress').hidden=!w
  $('progress').firstElementChild.style.width=(w?Math.min(100,Math.max(0,(f.g||0)*100/w)):0)+'%'
- const key=[cfg?.rev,$('mode').value,run?f.phaseId:-1,p?.name].join('|')
+ const key=[w,cfg?.rev,$('mode').value,run?f.phaseId:-1,p?.name].join('|')
  if(key!==phaseKey){
    phaseKey=key;$('desc').replaceChildren()
    if(p){
@@ -1980,13 +2062,13 @@ function dashboard(f,run,own,manual,p,w){
       const set=document.createElement('span'),limit=document.createElement('span')
       const target=s.value+(s.bar?' bar':'%')
       set.textContent=(s.ramp?'→':'')+target
-      limit.textContent=(s.weight?'最大':'')+s.ms/1000+'秒'
+      limit.textContent=(s.weight||s.ratio?'最大':'')+s.ms/1000+'秒'
       el.append(b,set,limit)
-      el.title=[s.name,set.textContent,limit.textContent,s.weight?s.weight+' g':''].filter(Boolean).join(' · ')
+      el.title=[s.name,set.textContent,limit.textContent,s.ratio?'1:'+s.ratio:s.weight?s.weight+' g':''].filter(Boolean).join(' · ')
       if(run&&i===f.phaseId)el.className='now'
       $('desc').append(el);time+=s.ms
     })
-    $('summary').textContent=(p.steps.some(s=>s.weight)?'最長 ':'合計 ')+time/1000+'秒'+(w?' · 停止判定 '+Number((w-cfg.drip).toFixed(1))+' g':'')
+    $('summary').textContent=(p.steps.some(s=>s.weight||s.ratio)?'最長 ':'合計 ')+time/1000+'秒'+(w?' · 停止判定 '+Number((w-cfg.drip).toFixed(1))+' g':'')
     $('trialConsent').textContent=usesTrial(p)&&cfg.trial?'暫定校正を使用 · 給水、受け容器'+(w?'、DOT':'')+'を確認しました。':''
     $('calConsent').textContent=(p.loadTest?'負荷測定 · 100%で20秒。粉なしの加圧バスケットを装着し、':'空流し · 56秒、最後は100%。ホルダーを外し、')+'給水・受け容器・DOTを確認しました。'
     const active=$('desc').querySelector('.now')
@@ -2008,10 +2090,10 @@ function dashboard(f,run,own,manual,p,w){
 function render(){
   const f=frame||{},own=f.owner===me&&me!==0,run=!!f.owner,manual=$('mode').value==='-1'
   networkButtons()
-  const p=current(),w=p?.steps.at(-1).weight||0
+  const p=current(),goal=brewGoal(p,f),w=goal.grams
   const isTrial=usesTrial(p)
-  const issue=stepIssue(p?.steps)
-  dashboard(f,run,own,manual,p,w)
+  const issue=goal.issue||stepIssue(p?.steps)
+  dashboard(f,run,own,manual,p,goal)
   const blocked=f.startState==='pressure'
   const pressureReason='圧力待ち　'+(f.instant>=1&&f.p>=1?'瞬時値・平均値':f.instant>=1?'瞬時値':'平均値')+'が1.00 bar以上'
   $('zero').disabled=!fresh()||run||!!f.rec||blocked||f.instant>=.5||f.p>=.5||f.startState==='samples'||f.p==null||f.instant==null
@@ -2047,7 +2129,9 @@ $('start').onclick=()=>{
   if(measuring(current())&&!$('calAck').checked)return
   const index=+$('mode').value,isTrial=usesTrial(current()),trialAck=isTrial&&$('trialAck').checked
   if(isTrial&&!trialAck)return
-  preview=false;send('start',{v:4,recipeVersion:2,calAck:$('calAck').checked,trialAck,index,power:+$('speed').value,rev:cfg.rev})
+  const goal=brewGoal(current(),frame)
+  if(goal.issue)return render()
+  preview=false;send('start',{v:4,recipeVersion:3,...(goal.ratio?{dose:goal.dose}:{}),calAck:$('calAck').checked,trialAck,index,power:+$('speed').value,rev:cfg.rev})
   requested=Date.now();$('status').textContent='';render()
 }
 $('stop').onclick=()=>{
@@ -2059,17 +2143,50 @@ $('stop').onclick=()=>{
   requested=0;$('speed').value=0;render()
 }
 $('tare').onclick=()=>send('tare')
+// Termination belongs to the whole shot. Editing stages moves the time
+// limit to the new final stage without losing the selected ratio.
+function labelDurations(){
+  const labels=$('steps').querySelectorAll('.durationLabel')
+  labels.forEach((el,i)=>el.textContent=i===labels.length-1&&$('finishKind').value!=='time'?'上限秒数':'秒数')
+}
+function editFinish(p){
+  const last=p?.steps.at(-1),kind=$('finishKind'),goal=$('finishGoal')
+  const drafts={ratio:Number(last?.ratio?.toFixed(2))||2,weight:Number(last?.weight?.toFixed(1))||36,time:''}
+  let current=kind.value=!last||last.ratio?'ratio':last.weight?'weight':'time'
+  function show(){
+    const timed=current==='time',byRatio=current==='ratio'
+    $('finishFields').classList.toggle('time',timed)
+    $('finishValue').hidden=goal.disabled=timed
+    $('finishLabel').textContent=byRatio?'粉量と抽出量':'目標重量 g'
+    $('finishPrefix').hidden=!byRatio
+    goal.setAttribute('aria-label',byRatio?'抽出レシオの倍率':'目標重量 g')
+    goal.min=byRatio?'.1':'1';goal.max=byRatio?'10':'500';goal.step=byRatio?'.01':'.1'
+    goal.value=drafts[current]
+    labelDurations()
+  }
+  kind.onchange=()=>{drafts[current]=goal.value;current=kind.value;show()}
+  show()
+}
+function setFinish(last){
+  const kind=$('finishKind').value,value=+$('finishGoal').value
+  if(kind==='ratio'){
+    if(!validDecimal(value,.1,10,100))throw Error('レシオは0.1〜10の範囲で小数第2位まで入力してください。')
+    last.ratio=value
+  }else if(kind==='weight'){
+    if(!validDecimal(value,1,500,10)||value<=cfg.drip+.5)throw Error('目標重量は1〜500 gで、滴下補正より0.5 gを超えて大きい値にしてください。')
+    last.weight=value
+  }
+}
 function addStage(s){
   if($('steps').childElementCount>=8)return
   const range=recipePressure(),{mode,max}=range,calibrated=mode!=='sensor'
-  s??={name:'抽出',bar:true,mode,value:calibrated?Math.min(2,+max):9,ms:25000}
+  s??={name:'抽出',bar:true,mode,value:9,ms:40000}
   const el=document.createElement('article')
   el.innerHTML='<div class="row"><input aria-label="フェーズ名" maxlength="16"><button type="button">削除</button></div>'+
     '<div class="grid"><label>制御<select></select></label><label>設定値<input type="number" step=".1"></label>'+
     '<small class="modeInfo" role="status"></small>'+
-    '<label>遷移<select><option>即時</option><option>直線</option></select></label><label>秒数・上限<input type="number" step=".1"></label>'+
-    '<label>終了条件<select><option value="time">時間</option><option value="weight">重量 g</option></select></label><label>到達値<input type="number" step=".1"></label></div>'
-  const [name,bar,v,ramp,sec,kind,goal]=el.querySelectorAll('input,select')
+    '<label>遷移<select><option>即時</option><option>直線</option></select></label><label><span class="durationLabel">秒数</span><input type="number" inputmode="decimal" min=".5" max="120" step=".1"></label></div>'
+  const [name,bar,v,ramp,sec]=el.querySelectorAll('input,select')
   const info=el.querySelector('.modeInfo')
   bar.add(new Option(calibrated?'圧力 bar':'実測圧 bar','pressure'))
   bar.add(new Option('出力 %','output'))
@@ -2101,22 +2218,14 @@ function addStage(s){
   }
   v.oninput=explain
   explain()
-  kind.value=s.weight?'weight':'time'
-  const goals={time:'',weight:s.weight||''}
-  let condition=kind.value
-  goal.value=goals[condition];goal.disabled=condition==='time'
-  kind.onchange=()=>{
-    goals[condition]=goal.value
-    condition=kind.value;goal.value=goals[condition];goal.disabled=condition==='time'
-  }
-  el.querySelector('button').onclick=()=>el.remove()
+  el.querySelector('button').onclick=()=>{el.remove();labelDurations()}
   el.read=()=>{
-    if(!name.value.trim()||!v.value||!sec.value||+sec.value<.5||condition!=='time'&&!(+goal.value>0))throw Error('フェーズ名、設定値、秒数、到達値を確認してください。')
+    if(!name.value.trim()||!v.value||!sec.value||+sec.value<.5)throw Error('フェーズ名、設定値、秒数を確認してください。')
     const why=explain()
     if(why)throw Error(why)
-    return {name:name.value.trim(),bar:control!=='output',...targetFields(),ramp:!!ramp.selectedIndex,ms:Math.round(+sec.value*1000),weight:condition==='weight'?+goal.value:0}
+    return {name:name.value.trim(),bar:control!=='output',...targetFields(),ramp:!!ramp.selectedIndex,ms:Math.round(+sec.value*1000),weight:0}
   }
-  $('steps').append(el)
+  $('steps').append(el);labelDurations()
 }
 let dirty=false
 $('editFields').addEventListener('input',e=>{if(e.target!==$('editPick'))dirty=true})
@@ -2125,6 +2234,7 @@ function edit(){
   dirty=false
   const p=cfg?.profiles[+$('editPick').value]
   $('pname').value=p?.name||'';$('steps').replaceChildren()
+  editFinish(p)
   if(p)p.steps.forEach(addStage);else addStage()
   $('copy').disabled=!p||cfg.profiles.length>=8;$('erase').disabled=!p
 }
@@ -2154,10 +2264,11 @@ async function load(index){
 }
 async function change(op){
   try{
-    let i=+$('editPick').value,body={v:4,recipeVersion:2,op,rev:cfg.rev,i}
+    let i=+$('editPick').value,body={v:4,recipeVersion:3,op,rev:cfg.rev,i}
     if(op==='save'){
       const steps=Array.from($('steps').children,e=>e.read())
-      if(!steps.length||!$('pname').value.trim()||steps.reduce((v,s)=>v+s.ms,0)>120000||steps.some((s,j)=>s.weight&&j!==steps.length-1))throw Error('名前・フェーズ・合計秒数を確認してください。重量条件は最後のフェーズだけで使えます。')
+      if(!steps.length||!$('pname').value.trim()||steps.reduce((v,s)=>v+s.ms,0)>120000)throw Error('名前・フェーズ・合計秒数を確認してください。')
+      setFinish(steps.at(-1))
       if(stepIssue(steps))throw Error(stepIssue(steps))
       body.p={name:$('pname').value.trim(),steps}
     }
@@ -2185,6 +2296,7 @@ function connect(){
     const f=JSON.parse(e.data)
     if(f.client){me=f.client;return}
     if(f.owner)requested=0
+    if(f.owner&&Number.isFinite(f.dose)&&f.dose>0&&+$('dose').value!==f.dose)$('dose').value=Number(f.dose.toFixed(1))
     trackCalibration(f)
     const justStopped=frame?.owner&&!f.owner
     if(justStopped)$('speed').value=0

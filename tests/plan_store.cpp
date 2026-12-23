@@ -39,7 +39,65 @@ struct MemoryFS {
   }
 };
 
+static void upgradeTimedRecipes() {
+  using namespace planStore;
+  MemoryFS fs;
+  Plans source{};
+  source.defaults();
+  source.rev = 55;
+  source.kp = 7;
+  source.drip = 2.5f;
+  source.hydraulics.fixed = 4.5f;
+  for (int i = 0; i < 3; ++i) {
+    auto& p = source.items[i];
+    p.steps[p.count - 1].ratio = 0;
+  }
+  source.items[0].steps[0].duration = 30000;
+  source.items[1].steps[1].duration = 24000;
+  source.items[4] = source.items[0];
+  source.items[4].steps[0].duration = 31000;
+  source.items[5] = source.items[1];
+  source.items[5].steps[0].target = 2;
+  source.items[6] = source.items[2];
+  strcpy(source.items[6].name, "mine");
+  source.count = 7;
+  source.bindRecipes();
+  DynamicJsonDocument doc(Plans::JsonCapacity);
+  source.write(doc);
+  doc["recipeVersion"] = 2;
+  std::string previous;
+  serializeJson(doc, previous);
+  fs.files["/plans5.bak"] = previous;
+  fs.files["/plans4.json"] = "obsolete";
+  Plans migrated{};
+  fs.failPublish = true;
+  assert(!load(fs, migrated) && !fs.exists(current) && fs.files.at("/plans5.bak") == previous);
+  fs.failPublish = false;
+  assert(load(fs, migrated) && fs.exists(current) && migrated.rev == 56 && migrated.count == 7);
+  assert(migrated.kp == 7 && migrated.drip == 2.5f && migrated.hydraulics.fixed == 4.5f);
+  for (int i = 0; i < 3; ++i) {
+    assert(migrated.items[i].ratio() == 2 && migrated.items[i].steps[0].mode == Basis::Fixed);
+  }
+  assert(migrated.items[0].steps[0].duration == 40000 && migrated.items[1].steps[1].duration == 40000);
+  assert(migrated.items[2].steps[1].duration == 18000 && migrated.items[2].steps[1].ramp);
+  assert(migrated.items[3].goalFor(NAN) == 36);
+  assert(!migrated.items[4].ratio() && migrated.items[4].steps[0].duration == 31000);
+  assert(!migrated.items[5].ratio() && migrated.items[5].steps[0].target == 2);
+  assert(!migrated.items[6].ratio() && !strcmp(migrated.items[6].name, "mine"));
+  migrated.items[0] = source.items[0];  // Explicitly set the old timer again.
+  ++migrated.rev;
+  assert(save(fs, migrated) && load(fs, migrated) && migrated.rev == 57);
+  assert(!migrated.items[0].ratio() && migrated.items[0].steps[0].duration == 30000);
+  assert(fs.files.at("/plans5.bak") == previous);
+
+  MemoryFS empty;
+  doc["profiles"].as<JsonArray>().clear();
+  serializeJson(doc, empty.files["/plans5.json"]);
+  assert(load(empty, migrated) && !migrated.count && migrated.rev == 56);
+}
+
 int main() {
+  upgradeTimedRecipes();
   using namespace planStore;
   MemoryFS fs;
   Plans p{};

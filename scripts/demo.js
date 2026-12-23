@@ -2,17 +2,17 @@
 (()=>{
   const phase=(name,value,seconds,ramp=false,weight=0)=>({name,value,ms:seconds*1000,ramp,weight,bar:true,until:0})
   const profiles=[
-    {name:'Balanced 14g',steps:[phase('蒸らし',3,5),phase('昇圧',8.5,4,true),phase('抽出',8.5,8),phase('減圧',6,10,true),phase('仕上げ',6,12,false,28)]},
-    {name:'クラシック 9 bar',steps:[phase('抽出',9,30)]},
-    {name:'プリインフュージョン',steps:[phase('蒸らし',3,8),phase('抽出',9,24)]},
-    {name:'減圧 9 → 6 bar',steps:[phase('抽出',9,12),phase('減圧',6,18,true)]},
+    {name:'Balanced 14g',steps:[phase('蒸らし',3,5),phase('昇圧',8.5,4,true),phase('抽出',8.5,8),phase('減圧',6,10,true),{...phase('仕上げ',6,12),ratio:2}]},
+    {name:'クラシック 9 bar',steps:[{...phase('抽出',9,40),ratio:2}]},
+    {name:'プリインフュージョン',steps:[phase('蒸らし',3,8),{...phase('抽出',9,40),ratio:2}]},
+    {name:'減圧 9 → 6 bar',steps:[phase('抽出',9,12),{...phase('減圧',6,18,true),ratio:2}]},
     {name:'DOT 36 g',steps:[phase('蒸らし',3,8),phase('抽出',9,40,false,36)]}
   ]
   const hydraulics={fixed:0,p1:0,q1:0,p2:0,q2:0,pMax:0,qMax:0,u1:0,u2:0,pLoad:0,qLoad:0}
   const calibrationProfile={name:'バルブ校正',calibration:true,
     steps:Array.from({length:7},(_,i)=>({...phase(i===6?'最大出力':'測定 '+(i+1),i===6?100:4+i*.5,8),bar:i<6}))}
   const loadProfile={name:'負荷測定',loadTest:true,steps:[{...phase('負荷測定',100,20),bar:false}]}
-  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,recipeVersion:2,needsCalibration:false}
+  const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,recipeVersion:3,needsCalibration:false}
   const profileAt=i=>i===10?loadProfile:i===8?calibrationProfile:profiles[i]
   const usesTrial=plan=>plan?.steps.some(s=>s.mode==='trial')
   const corrected=s=>['fixed','dynamic','trial'].includes(s.mode)
@@ -41,9 +41,31 @@
       (loadSource==='json'||(source!==loadSource&&maxSource!==loadSource))&&previewHydraulics(h)&&
       !('fixed' in h)&&h.pMax+2<=h.pLoad
   }
+  const validInput=(v,min,max,scale)=>Number.isFinite(v)&&v>=min&&v<=max&&
+    Math.abs(v*scale-Math.round(v*scale))<1e-6
+  const validGoal=(g,drip)=>g>=1&&g<=500&&g>drip+.5
+  // Mirror the controller's integer rounding. Never trust a client-supplied goal.
+  function shotTarget(plan,dose){
+    const end=plan?.steps.at(-1)
+    const ratio=end?.ratio
+    let goalGrams=end?.weight||0
+    if(ratio){
+      if(!validInput(dose,1,100,10))return null
+      goalGrams=Math.floor((Math.round(dose*10)*Math.round(ratio*100)+50)/100)/10
+    }
+    if(!goalGrams)return {}
+    if(!validGoal(goalGrams,plans.drip))return null
+    const stopGrams=Number((goalGrams-plans.drip).toFixed(6))
+    return {goalGrams,stopGrams,...(ratio?{ratio,dose}:{})}
+  }
   function validProfile(plan){
     const mode=globalMode(),h=modelFor(mode)
-    return Array.isArray(plan?.steps)&&plan.steps.length>0&&plan.steps.length<=8&&plan.steps.every(s=>{
+    let duration=0
+    return Array.isArray(plan?.steps)&&plan.steps.length>0&&plan.steps.length<=8&&plan.steps.every((s,i)=>{
+      if(!Number.isInteger(s?.ms)||s.ms<500||(duration+=s.ms)>120000)return false
+      if(s.ratio!==undefined&&(!validInput(s.ratio,.1,10,100)||s.weight))return false
+      if(s.weight!==undefined&&s.weight!==0&&(!Number.isFinite(s.weight)||!validGoal(s.weight,plans.drip)))return false
+      if((s.ratio||s.weight)&&i!==plan.steps.length-1)return false
       if(!s||typeof s.bar!=='boolean'||!Number.isFinite(s.value)||
          s.value<(s.bar?0.1:0)||s.value>(s.bar?9:100)||(s.until!==undefined&&s.until!==0))return false
       if(s.extended!==undefined&&typeof s.extended!=='boolean')return false
@@ -72,6 +94,7 @@
   const shots={1:example('バルブ校正',valve,true),2:example('負荷測定',load,false,20000),3:ripple}
   const now=()=>Math.round(performance.now())
   let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
+  let targetMass={}
   let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
@@ -95,7 +118,11 @@
             profiles.splice(x.i,1)
           }
         }
-        else if(x.op==='gains')for(const k of ['kp','ki','drip'])plans[k]=x[k]
+        else if(x.op==='gains'){
+          if(!Number.isFinite(x.drip)||x.drip<0||x.drip>10||
+             profiles.some(p=>p.steps.at(-1).weight&& !validGoal(p.steps.at(-1).weight,x.drip)))return reply(undefined,422)
+          for(const k of ['kp','ki','drip'])plans[k]=x[k]
+        }
         else if(x.op==='hydraulics'){
           const h={...hydraulics,...x.hydraulics}
           if(x.v!==4||!x.hydraulics||modelIssue(h))return reply(undefined,422)
@@ -146,7 +173,7 @@
           if(plan){
             let ms=elapsed-phaseStart,s=plan.steps[phaseId]
             if(ms>=s.ms){
-              if(s.weight)halt('threshold')
+              if(s.weight||s.ratio)halt('threshold')
               else if(phaseId===plan.steps.length-1)halt('done')
               else{
                 phaseStart=elapsed
@@ -182,7 +209,7 @@
             if(drop!==null&&p>drop&&previousPower>0)puck=p-drop
             if(elapsed>4700)g+=dt*Math.max(0,p)*.16
           }
-          if(plan?.steps.at(-1).weight&&g>=plan.steps.at(-1).weight-plans.drip)halt('weight')
+          if(targetMass.goalGrams&&g>=targetMass.stopGrams)halt('weight')
           if(elapsed>=120000)halt('time')
           previousPower=power
           previousGoal=puckTarget
@@ -193,7 +220,9 @@
             if(t-stopAt>3000){
               shots[++saved]=plan?.calibration&&code==='done'?example(plan.name,valve,true):
                 plan?.loadTest&&code==='done'?example(plan.name,load,false,plan.steps[0].ms):
-                {samples,count:samples.length,final_g:g,stop:code,name:plan?.name||'手動',partial:false,calibration:!!plan?.calibration,estimates,demo:true}
+                {samples,count:samples.length,final_g:g,stop:code,name:plan?.name||'手動',partial:false,calibration:!!plan?.calibration,estimates,demo:true,
+                  ...(targetMass.goalGrams?{target_g:targetMass.goalGrams,stop_g:targetMass.stopGrams}:{}),
+                  ...(targetMass.ratio?{dose_g:targetMass.dose,ratio:targetMass.ratio}:{})}
               stopAt=null
             }else{g+=.025;record(t-stopAt+elapsed,p,0,g)}
           }
@@ -205,13 +234,14 @@
           g,ble:'ok',rx:n,wg:n,unit:0,link:'stream',err:0,hz:50,instant:p,startState:run||post?'busy':p>=1?'pressure':'ready',
           sensorV:.5+p/4,zeroV:.5,zRaw:n*6,zLast:642,zSkip:n,zLoss:0,zFault:0,zTest:true,zInit:true,
           ready:!run&&!post&&p<1,owner:run?1:0,elapsed,rec:run||post,post,why:code,token:42,
+          ...(run?{dose:targetMass.dose,goalGrams:targetMass.goalGrams}:{}),
           rev:plans.rev,profileId,phaseId,target,puckTarget,puck,flow,drop,pressureMode
         })})
       },50)
     }
     send(data){
       const d=JSON.parse(data)
-      if(d.cmd==='tare')g=0
+      if(d.cmd==='tare'&&start===null&&stopAt===null)g=0
       if(d.cmd==='start'){
         if(!Number.isInteger(d.index)||d.rev!==plans.rev||start!==null||stopAt!==null)return
         const plan=profileAt(d.index)
@@ -219,7 +249,9 @@
         if(d.index!==-1&&(d.v!==4||(!measuring&&(d.recipeVersion!==plans.recipeVersion||!validProfile(plan)))))return
         if(usesTrial(plan)&&d.trialAck!==true)return
         if(measuring&&d.calAck!==true)return
-        if((measuring||plan?.steps.at(-1).weight)&&Math.abs(g)>.3)return
+        const target=shotTarget(plan,d.dose)
+        if(!target||((measuring||target.goalGrams)&&Math.abs(g)>.3))return
+        targetMass=target
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=0
         previousGoal=null

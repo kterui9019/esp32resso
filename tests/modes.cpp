@@ -31,7 +31,7 @@ static Plans settings() {
 static void profiles() {
   Plans p = settings();
   DynamicJsonDocument d(4096);
-  assert(!deserializeJson(d, R"({"rev":3,"v":4,"recipeVersion":2,"op":"save","i":4,"p":{"name":"brew","steps":[
+  assert(!deserializeJson(d, R"({"rev":3,"v":4,"recipeVersion":3,"op":"save","i":4,"p":{"name":"brew","steps":[
     {"name":"pre","mode":"dynamic","bar":true,"ramp":false,"ms":500,"value":3,"until":0},
     {"name":"brew","mode":"dynamic","bar":true,"ramp":true,"ms":500,"value":9}
   ]}})"));
@@ -81,7 +81,7 @@ static void profiles() {
   assert(next.read(doc.as<JsonVariantConst>()) && next.needsCalibration);
   assert(next.count == 5 && !next.allowed(next.items[4]));
   // Output-only steps do not need a pressure model.
-  assert(!deserializeJson(d, R"({"rev":5,"v":4,"recipeVersion":2,"op":"save","i":5,"p":{"name":"power","steps":[
+  assert(!deserializeJson(d, R"({"rev":5,"v":4,"recipeVersion":3,"op":"save","i":5,"p":{"name":"power","steps":[
     {"name":"power","bar":false,"ramp":false,"ms":500,"value":50}]}})"));
   assert(next.change(d.as<JsonVariantConst>()) && next.allowed(next.items[5]));
   assert(!deserializeJson(d, R"({"rev":6,"op":"hydraulics","hydraulics":{"fixed":5}})"));

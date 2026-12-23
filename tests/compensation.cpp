@@ -32,6 +32,7 @@ int main(){
   Plans p{};
   p.defaults();
   auto& a=p.items[0];
+  a.steps[0].ratio=0;  // Isolate pressure control without a scale.
   a.steps[0].mode=Basis::Fixed;
   a.steps[0].target=2;
   assert(!p.allowed(a));

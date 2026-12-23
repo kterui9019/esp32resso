@@ -8,19 +8,19 @@ struct Plans {
   // IDs 0..7 belong to user profiles. The calibration ID never changes as
   // users add or remove profiles and never takes up an editable slot.
   static constexpr int CalibrationId = 8;
-  static constexpr int RecipeVersion = 2;
+  static constexpr int RecipeVersion = 3;
   static constexpr int LoadId = 10;
   static_assert(MaxProfiles <= CalibrationId, "reserved calibration profile ID");
   static const Profile& calibrationProfile() {
     static const Profile cal = {
       "バルブ校正", 7,
-      {{"測定 1", true, false, 4,   8000, 0, 0, Basis::Sensor, false},
-       {"測定 2", true, false, 4.5, 8000, 0, 0, Basis::Sensor, false},
-       {"測定 3", true, false, 5,   8000, 0, 0, Basis::Sensor, false},
-       {"測定 4", true, false, 5.5, 8000, 0, 0, Basis::Sensor, false},
-       {"測定 5", true, false, 6,   8000, 0, 0, Basis::Sensor, false},
-       {"測定 6", true, false, 6.5, 8000, 0, 0, Basis::Sensor, false},
-       {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor, false}}, true};
+      {{"測定 1", true, false, 4,   8000, 0, 0, Basis::Sensor, false, 0},
+       {"測定 2", true, false, 4.5, 8000, 0, 0, Basis::Sensor, false, 0},
+       {"測定 3", true, false, 5,   8000, 0, 0, Basis::Sensor, false, 0},
+       {"測定 4", true, false, 5.5, 8000, 0, 0, Basis::Sensor, false, 0},
+       {"測定 5", true, false, 6,   8000, 0, 0, Basis::Sensor, false, 0},
+       {"測定 6", true, false, 6.5, 8000, 0, 0, Basis::Sensor, false, 0},
+       {"最大出力", false, false, 100, 8000, 0, 0, Basis::Sensor, false, 0}}, true};
     return cal;
   }
   static const Profile& loadProfile() { return Profile::loadProfile(); }
@@ -88,7 +88,11 @@ struct Plans {
       if (!acknowledged(d["calAck"])) return false;
     } else if (d["recipeVersion"] != int(RecipeVersion) ||
                (p.usesTrial() && !acknowledged(d["trialAck"]))) return false;
-    return allowed(p);
+    if (!allowed(p)) return false;
+    if (!p.ratio()) return true;
+    if (!range(d["dose"], 1, 100)) return false;
+    const float goal = p.goalFor(d["dose"].as<float>());
+    return isfinite(goal) && goal > drip + .5f;
   }
   static bool readModel(JsonVariantConst v, Hydraulics& out) {
     if (!v.is<JsonObjectConst>()) return false;
@@ -134,20 +138,46 @@ struct Plans {
   int count = 0;
   float kp = 8, ki = 3, drip = 1.5f;
   uint32_t rev = 1;
+  static const Profile& preset(int index) {
+    static const Profile recipes[] = {
+      {"クラシック 9 bar", 1, {{"抽出", true, false, 9, 40000, 0, 0, Basis::Sensor, false, 2}}, false},
+      {"プリインフュージョン", 2,
+       {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor, false, 0},
+        {"抽出", true, false, 9, 40000, 0, 0, Basis::Sensor, false, 2}}, false},
+      {"減圧 9 → 6 bar", 2,
+       {{"抽出", true, false, 9, 12000, 0, 0, Basis::Sensor, false, 0},
+        {"減圧", true, true, 6, 18000, 0, 0, Basis::Sensor, false, 2}}, false},
+      {"DOT 36 g", 2,
+       {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor, false, 0},
+        {"抽出", true, false, 9, 40000, 36, 0, Basis::Sensor, false, 0}}, false}
+    };
+    return recipes[index];
+  }
   void defaults() {
     hydraulics = Hydraulics{};
     trial = Trial{};
     needsCalibration = false;
     count = 4;
-    items[0] = Profile{"クラシック 9 bar", 1, {{"抽出", true, false, 9, 30000, 0, 0, Basis::Sensor, false}}, false};
-    items[1] = Profile{"プリインフュージョン",
-                       2,
-                       {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor, false}, {"抽出", true, false, 9, 24000, 0, 0, Basis::Sensor, false}}, false};
-    items[2] = Profile{"減圧 9 → 6 bar",
-                       2,
-                       {{"抽出", true, false, 9, 12000, 0, 0, Basis::Sensor, false}, {"減圧", true, true, 6, 18000, 0, 0, Basis::Sensor, false}}, false};
-    items[3] = Profile{
-        "DOT 36 g", 2, {{"蒸らし", true, false, 3, 8000, 0, 0, Basis::Sensor, false}, {"抽出", true, false, 9, 40000, 36, 0, Basis::Sensor, false}}, false};
+    for (int i = 0; i < count; ++i) items[i] = preset(i);
+  }
+  // Only the three untouched, timer-based presets change. Match the whole
+  // recipe, independent of its position or the machine's calibration.
+  static void convertTimedPreset(Profile& p) {
+    const uint32_t priorLastMs[] = {30000, 24000, 18000};
+    for (int i = 0; i < 3; ++i) {
+      const Profile& next = preset(i);
+      if (strcmp(p.name, next.name) || p.count != next.count) continue;
+      for (int k = 0; k < next.count; ++k) {
+        const auto& s = p.steps[k];
+        const auto& expected = next.steps[k];
+        const auto ms = k == next.count - 1 ? priorLastMs[i] : expected.duration;
+        if (strcmp(s.name, expected.name) || s.pressure != expected.pressure ||
+            s.target != expected.target || s.ramp != expected.ramp || s.duration != ms ||
+            s.weight || s.until || s.ratio) return;
+      }
+      p = next;
+      return;
+    }
   }
   static bool name(JsonVariantConst v, char* dest, size_t cap) {
     const char* s = v.as<const char*>();
@@ -178,6 +208,12 @@ struct Plans {
         return false;
       s.weight = j["weight"] | 0.f;
       if (s.weight > 0 && (s.weight < 1 || p.count != (int)a.size())) return false;
+      s.ratio = 0;
+      if (j.containsKey("ratio")) {
+        if (s.weight || p.count != (int)a.size() || !range(j["ratio"], .1f, 10)) return false;
+        s.ratio = j["ratio"].as<float>();
+        if (!Profile::validRatio(s.ratio)) return false;
+      }
       s.pressure = j["bar"];
       s.mode = s.pressure ? mode : Basis::Sensor;
       // The editor echoes the currently displayed basis. Reject stale or
@@ -212,8 +248,7 @@ struct Plans {
     rev = doc["rev"];
     return true;
   }
-  // The caller persists this once in a separate file. Do not parse any
-  // previous profile, not even one that happens to share a default name.
+  // Pre-versioned files contain incompatible pressure modes. Import only settings.
   bool readPrevious(JsonVariantConst doc) {
     if (doc.containsKey("recipeVersion")) return false;
     defaults();
@@ -222,17 +257,19 @@ struct Plans {
     ++rev;
     return true;
   }
-  bool read(JsonVariantConst doc) {
+  bool read(JsonVariantConst doc, bool upgradeTimers = false) {
     auto a = doc["profiles"].as<JsonArrayConst>();
-    if (doc["recipeVersion"] != int(RecipeVersion) || !doc["needsCalibration"].is<bool>() ||
+    if (doc["recipeVersion"] != (upgradeTimers ? 2 : int(RecipeVersion)) || !doc["needsCalibration"].is<bool>() ||
         a.isNull() || a.size() > MaxProfiles || !readSettings(doc)) return false;
     needsCalibration = doc["needsCalibration"];
     count = 0;
     const Basis mode = pressureMode();
     for (JsonVariantConst v : a) {
       if (!parse(v, items[count], mode, false)) return false;
+      if (upgradeTimers) convertTimedPreset(items[count]);
       ++count;
     }
+    if (upgradeTimers) ++rev;
     bindRecipes();
     return true;
   }
@@ -253,6 +290,7 @@ struct Plans {
       j["ms"] = s.duration;
       if (resolved) j["until"] = s.until;
       j["weight"] = s.weight;
+      if (s.ratio) j["ratio"] = roundf(s.ratio * 100) / 100.;
     }
   }
   static void writeModel(JsonObject h, const Hydraulics& model) {

@@ -18,7 +18,7 @@ const path=require('node:path')
       const rev=(await plans()).rev
       const ok=await page.evaluate(async body=>(await fetch('/plans',{
         method:'POST',body:new URLSearchParams({change:JSON.stringify(body)})
-      })).ok,{v:4,recipeVersion:2,rev,...data})
+      })).ok,{v:4,recipeVersion:3,rev,...data})
       assert.equal(ok,expected,'unexpected demo result for '+data.op)
       if(!expected){
         assert.equal((await plans()).rev,rev)
@@ -40,8 +40,8 @@ const path=require('node:path')
     await page.goto(pathToFileURL(path.join(__dirname,'../docs/demo.html')).href)
     await page.waitForSelector('#start:enabled')
     const initial=await plans(),i=initial.profiles.length
-    assert.equal(initial.recipeVersion,2)
-    const targets=profiles=>profiles.map(p=>[p.name,p.steps.map(s=>[s.name,s.bar,s.value,s.ramp,s.ms,s.weight||0])])
+    assert.equal(initial.recipeVersion,3)
+    const targets=profiles=>profiles.map(p=>[p.name,p.steps.map(s=>[s.name,s.bar,s.value,s.ramp,s.ms,s.weight||0,s.ratio||0])])
     const basis=(data,mode)=>{
       for(const profile of data.profiles){
         for(const step of profile.steps)assert.equal(step.mode||'sensor',step.bar?mode:'sensor')
@@ -68,10 +68,12 @@ const path=require('node:path')
     // An untouched default follows the same calibration as user recipes.
     await page.selectOption('#mode','2')
     assert.deepEqual(calibrated.profiles[2].steps.map(s=>[s.mode,s.value,s.ms,!!s.extended]),[
-      ['trial',3,8000,false],['trial',9,24000,true]
+      ['trial',3,8000,false],['trial',9,40000,true]
     ])
     assert.deepEqual(await page.locator('#desc > div').evaluateAll(rows=>rows.map(row=>
-      [...row.children].map(el=>el.textContent))),[['蒸らし','3 bar','8秒'],['抽出','9 bar','24秒']])
+      [...row.children].map(el=>el.textContent))),[['蒸らし','3 bar','8秒'],['抽出','9 bar','最大40秒']])
+    assert.equal(calibrated.profiles[2].steps.at(-1).ratio,2)
+    assert(await page.isVisible('#doseRow'))
     assert(await page.isVisible('#trialWarning'))
     assert(await page.isDisabled('#start'))
     await tab('settings')
@@ -91,7 +93,7 @@ const path=require('node:path')
     assert.equal(await mode(0).inputValue(),'pressure')
     assert.deepEqual(await controls(0),['output','pressure'])
     assert.equal(Number(await value(0).getAttribute('max')),9)
-    assert.deepEqual(await stage(0).locator('select').last().evaluate(el=>[...el.options].map(o=>o.value)),['time','weight'])
+    assert.deepEqual(await page.locator('#finishKind').evaluate(el=>[...el.options].map(o=>o.value)),['ratio','weight','time'])
     assert.equal(await page.locator('#example,#example9,#recipes #capHelp').count(),0)
     // Author preinfusion, rest and calibrated extraction in the regular editor.
     await page.fill('#pname','自作 2 → 9 bar')
@@ -104,15 +106,16 @@ const path=require('node:path')
       await value(j).fill(String(target))
       await stage(j).locator('input[type=number]').nth(1).fill(String(seconds))
     }
-    await stage(2).locator('select').last().selectOption('weight')
-    await stage(2).locator('input').last().fill('35')
+    await page.locator('#finishKind').selectOption('weight')
+    await page.locator('#finishGoal').fill('35')
     const authored=await save()
-    assert.deepEqual(authored.profiles[i].steps.map(s=>[s.mode||'sensor',s.bar,s.value,s.ms,s.weight,!!s.extended]),[
+    assert.deepEqual(authored.profiles[i].steps.map(s=>[s.mode||'sensor',s.bar,s.value,s.ms,s.weight||0,!!s.extended]),[
       ['trial',true,2,8000,0,false],['sensor',false,0,5000,0,false],['trial',true,9,30000,35,true]
     ])
+    assert(authored.profiles[i].steps.every(s=>!s.ratio))
     assert.deepEqual(await Promise.all([0,1,2].map(j=>mode(j).inputValue())),['pressure','output','pressure'])
-    assert.equal(await stage(2).locator('select').last().inputValue(),'weight')
-    assert.equal(Number(await stage(2).locator('input').last().inputValue()),35)
+    assert.equal(await page.locator('#finishKind').inputValue(),'weight')
+    assert.equal(Number(await page.locator('#finishGoal').inputValue()),35)
     await mode(2).selectOption('output')
     await value(2).fill('65')
     await mode(2).selectOption('pressure')
@@ -142,6 +145,7 @@ const path=require('node:path')
     assert.equal(await mode(0).inputValue(),'pressure')
     await page.click('#jump')
     await page.waitForSelector('#trialWarning:visible')
+    assert(await page.isHidden('#doseRow'))
     assert.match(await page.textContent('#desc'),/9 bar/)
     assert.doesNotMatch(await page.textContent('#desc'),/旧・実測|通常抽出|旧設定/)
     assert(await page.isDisabled('#start'))
@@ -173,7 +177,8 @@ const path=require('node:path')
     assert(await page.evaluate(()=>document.getElementById('value').textContent===frame.puck.toFixed(2)))
     assert(await page.evaluate(()=>document.getElementById('upstream').textContent===frame.p.toFixed(2)))
     assert.deepEqual(await page.evaluate(()=>[...new Set(window.unavailable)]),['—'])
-    assert.deepEqual(await page.evaluate(()=>window.starts.map(x=>[x.index,x.rev,x.trialAck,x.recipeVersion])),[[i,saved.rev,true,2]])
+    assert.deepEqual(await page.evaluate(()=>window.starts.map(x=>[x.index,x.rev,x.trialAck,x.recipeVersion])),[[i,saved.rev,true,3]])
+    assert(await page.evaluate(()=>!('dose' in window.starts.at(-1))))
     await page.click('#stop')
     await page.waitForSelector('#tare:enabled')
     assert.equal(await page.textContent('#valueLabel'),'実測圧')
@@ -219,6 +224,7 @@ const path=require('node:path')
     const profile=high.profiles[i]
     const invalid=patch=>({...profile,steps:[{...profile.steps[0],...patch},...profile.steps.slice(1)]})
     await change({op:'save',i,p:profile,recipeVersion:undefined},false)
+    await change({op:'save',i,p:profile,recipeVersion:2},false)
     for(const patch of [{mode:'sensor'},{mode:'dynamic'},{until:3}]){
       await change({op:'save',i,p:invalid(patch)},false)
     }

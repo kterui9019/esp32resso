@@ -65,13 +65,27 @@ int main(){
   a.rows[0]={0,880,INT16_MIN,0,255,255,255};a.used=1;a.finish(NAN,"partial",true,123);
   fs.saved.clear();assert(save()==Saved);
   assert(!deserializeJson(d,fs.saved) && d["partial"]==true && d["final_g"].isNull());
+  assert(!d.containsKey("dose_g") && !d.containsKey("target_g"));
+  a.setGoal(14.1f,2.5f,35.3f,1.5f);
   a.corrected=true;
   a.rows[0]={100,6820,18,49,19,12,20}; a.rows[1]={150,7000,20,0,255,255,255};
   a.used=2; a.finish(2,"done",false,456); fs.saved.clear(); assert(save()==Saved);
   assert(!deserializeJson(d,fs.saved) && d["estimates"]==true);
   assert(d["samples"][0].size()==7 && d["samples"][0][4]==2);
   assert(fabs(d["samples"][0][5].as<float>()-1.9f)<.001f && d["samples"][1][5].isNull());
+  assert(fabs(d["dose_g"].as<float>()-14.1f)<.001f && d["ratio"]==2.5);
+  assert(fabs(d["target_g"].as<float>()-35.3f)<.001f && fabs(d["stop_g"].as<float>()-33.8f)<.001f);
+  std::string page;
+  File first{&page,None};
+  size_t n=0;
+  assert(a.encode(first,0,1,n)==Saved && !deserializeJson(d,page));
+  assert(d["ratio"]==2.5 && d["count"]==2 && d["samples"].size()==1);
+  a.setGoal(NAN,0,36,1.5f);
+  fs.saved.clear(); assert(save()==Saved && !deserializeJson(d,fs.saved));
+  assert(!d.containsKey("dose_g") && !d.containsKey("ratio") && d["target_g"]==36 && d["stop_g"]==34.5);
+  a.setGoal(NAN,0,0,1.5f);
   a.calibration=true; a.corrected=false; fs.saved.clear(); assert(save()==Saved);
   assert(!deserializeJson(d,fs.saved) && d["calibration"]==true && d["samples"][0].size()==4);
+  assert(!d.containsKey("target_g") && !d.containsKey("stop_g"));
   puts("History OK: 2700 samples, partial capture, fault injection, RAM recovery, retry and ID collision");
 }

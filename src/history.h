@@ -22,6 +22,15 @@ struct Archive {
   size_t used=0;
   char name[65]={},reason[20]={};
   float weight=NAN;
+  // Snapshot the request before any samples. Later edits or a different
+  // viewer's dose must not change the shot or any page of a RAM export.
+  float dose=NAN, ratio=0, target=0, stopAt=0;
+  void setGoal(float input, float multiple, float grams, float correction) {
+    ratio=multiple;
+    dose=multiple>0 ? input : NAN;
+    target=grams;
+    stopAt=grams>0 ? grams-correction : 0;
+  }
   bool partial=false, calibration=false, corrected=false;
   uint32_t key=0;
   Result status=None;
@@ -41,7 +50,15 @@ struct Archive {
   template<class Sink>
   Result encode(Sink& sink,size_t from,size_t end,size_t& bytes) const {
     if(from>=end || end>used) return Empty;
-    StaticJsonDocument<448> doc;
+    StaticJsonDocument<640> doc;
+    if (ratio>0) {
+      doc["dose_g"]=roundf(dose*10)/10.;
+      doc["ratio"]=roundf(ratio*100)/100.;
+    }
+    if (target>0) {
+      doc["target_g"]=ratio>0 ? roundf(target*10)/10. : target;
+      doc["stop_g"]=round(stopAt*10000.)/10000.;
+    }
     if(calibration) doc["calibration"]=true;
     if(corrected) doc["estimates"]=true;
     doc["final_g"]=weight;
@@ -49,7 +66,7 @@ struct Archive {
     doc["stop"]=reason;
     doc["partial"]=partial;
     doc["count"]=used;
-    char header[384];
+    char header[512];
     size_t n=serializeJson(doc,header,sizeof header);
     if(doc.overflowed() || n<2 || n+13>=sizeof header || header[n-1]!='}') return Encode;
     memcpy(header+n-1,",\"samples\":[",12);

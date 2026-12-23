@@ -2,12 +2,12 @@
 #include <initializer_list>
 #include "plans.h"
 
-// A completed v5 file is the one-time migration marker. Never modify the
+// A completed v6 file is the one-time migration marker. Never modify the
 // previous format, and never import it over a current file or its backup.
 namespace planStore {
-constexpr const char* current = "/plans5.json";
-constexpr const char* backup = "/plans5.bak";
-constexpr const char* pending = "/plans5.tmp";
+constexpr const char* current = "/plans6.json";
+constexpr const char* backup = "/plans6.bak";
+constexpr const char* pending = "/plans6.tmp";
 
 template <class FS>
 bool save(FS& fs, const Plans& plans) {
@@ -38,6 +38,10 @@ bool load(FS& fs, Plans& plans) {
   const char* path = fs.exists(current) ? current : fs.exists(backup) ? backup : nullptr;
   const bool migrating = path == nullptr;
   if (migrating) {
+    path = fs.exists("/plans5.json") ? "/plans5.json" : fs.exists("/plans5.bak") ? "/plans5.bak" : nullptr;
+  }
+  const bool upgradeTimers = migrating && path;
+  if (!path) {
     for (const char* prior : {"/plans4.json", "/plans4.bak", "/plans.json", "/plans.bak"}) {
       if (fs.exists(prior)) { path = prior; break; }
     }
@@ -53,7 +57,7 @@ bool load(FS& fs, Plans& plans) {
     if (!file || deserializeJson(doc, file)) return false;
     const auto data = doc.as<JsonVariantConst>();
     if (!migrating) return plans.read(data);
-    if (!plans.readPrevious(data)) return false;
+    if (upgradeTimers ? !plans.read(data, true) : !plans.readPrevious(data)) return false;
   }
   return save(fs, plans);
 }

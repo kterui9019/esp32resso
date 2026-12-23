@@ -305,6 +305,8 @@ void process(float volts) {
     msg["phaseId"] = pump.profile ? pump.index : -1;
     msg["stage"] = pump.profile ? pump.profile->steps[pump.index].name : pump.running() ? "手動" : "";
     if (pump.profile) {
+      if (pump.goalGrams > 0) msg["goalGrams"] = pump.goalGrams;
+      if (logbook.ratio > 0) msg["dose"] = logbook.dose;
       const auto& step = pump.profile->steps[pump.index];
       msg["pressureMode"] = modeName(step.mode);
       if (step.pressure) msg["target"] = pump.target;
@@ -315,7 +317,7 @@ void process(float volts) {
     }
   }
   if (live.count() && live.availableForWriteAll()) {
-    char buf[1280];
+    char buf[1408];
     size_t n = serializeJson(msg, buf, sizeof buf);
     if (n < sizeof buf) live.textAll(buf, n);
   }
@@ -369,10 +371,13 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     int i = d["index"], power = d["power"];
     const auto* selected = plans.byId(i);
     if ((!selected && i != -1) || power < 0 || power > 100 || (!selected && !power)) return;
+    float dose = NAN;
     if (selected) {
       const auto& p = *selected;
       if (!plans.startAllowed(p, d.as<JsonVariantConst>())) return;
-      float goal = p.steps[p.count - 1].weight;
+      if (p.ratio() > 0) dose = d["dose"].as<float>();
+      const float goal = p.goalFor(dose);
+      if (!isfinite(goal)) return;
       auto reading = scale::get();
       float w = reading.weight(millis());
       if ((p.measurement() || goal > 0) && (reading.error || !isfinite(w) || fabsf(w) > .3f ||
@@ -385,11 +390,12 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.kp = plans.kp;
     pump.ki = plans.ki;
     pump.hydraulics = plans.hydraulics;
-    pump.begin(id, now, selected, power, pressure, plans.trialFor(selected));
+    pump.begin(id, now, selected, power, pressure, plans.trialFor(selected), dose);
     if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
     logbook.calibration = pump.profile && pump.profile->calibration;
     logbook.corrected = pump.profile && pump.profile->corrected();
+    logbook.setGoal(dose, selected ? selected->ratio() : 0, pump.goalGrams, pump.correction);
     shot.begin(now);
     logbook.used = 0;
     strcpy(logbook.name, selected ? selected->name : "手動");

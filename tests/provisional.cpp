@@ -155,13 +155,13 @@ static void upgrade() {
   assert(!upgraded.byId(8)->corrected() && !upgraded.byId(9) && !upgraded.byId(10)->corrected());
   // Edit after migration. Further boots load the edit and never seed the list again.
   DynamicJsonDocument d(4096);
-  assert(!deserializeJson(d, R"({"v":4,"recipeVersion":2,"op":"save","i":1,"rev":42,"p":{
+  assert(!deserializeJson(d, R"({"v":4,"recipeVersion":3,"op":"save","i":1,"rev":42,"p":{
     "name":"Keep me","steps":[{"name":"pre","bar":true,"mode":"trial","value":2.5,"ms":6000,"ramp":false}]
   }})"));
   assert(upgraded.change(d.as<JsonVariantConst>()));
   doc.clear();
   upgraded.write(doc);
-  assert(doc["recipeVersion"]==2 && !doc["profiles"][1]["steps"][0].containsKey("mode"));
+  assert(doc["recipeVersion"]==3 && !doc["profiles"][1]["steps"][0].containsKey("mode"));
   std::string out;
   serializeJson(doc,out);
   Plans reloaded{};
@@ -183,7 +183,7 @@ static void sharedTrial() {
   ]}})"));
   auto save = [&]() { return p.change(d.as<JsonVariantConst>()); };
   assert(!save());
-  d["recipeVersion"]=2;
+  d["recipeVersion"]=3;
   JsonObject step=d["p"]["steps"][0];
   step["bar"]=false;
   assert(!save());
@@ -208,7 +208,7 @@ static void sharedTrial() {
 
   DynamicJsonDocument doc(Plans::JsonCapacity);
   p.writeResponse(doc);
-  assert(doc["recipeVersion"]==2 && !doc.containsKey("trialModes") && !doc.containsKey("trialProfile"));
+  assert(doc["recipeVersion"]==3 && !doc.containsKey("trialModes") && !doc.containsKey("trialProfile"));
   assert(doc["profiles"][4]["steps"][0]["mode"]=="trial" && doc["profiles"][4]["steps"][2]["extended"]==true);
   assert(!doc["profiles"][4].containsKey("hydraulics"));
   doc.clear();
@@ -253,7 +253,7 @@ static void fullPlans() {
     snprintf(v.name, sizeof v.name, "%064d", i);
     for (int k = 0; k < MaxStages; ++k) {
       auto& s = v.steps[k];
-      s = Stage{"brew", true, false, 9, 1000, 0, 0, Basis::Trial, true};
+      s = Stage{"brew", true, false, 9, 1000, 0, 0, Basis::Trial, true, k == MaxStages - 1 ? 1.75f : 0.f};
       snprintf(s.name, sizeof s.name, "%048d", i * MaxStages + k);
     }
   }
@@ -265,6 +265,7 @@ static void fullPlans() {
   assert(!deserializeJson(d, out) && loaded.read(d.as<JsonVariantConst>()));
   assert(loaded.count == MaxProfiles && loaded.byId(7) && loaded.byId(8) && !loaded.byId(9) && loaded.byId(10));
   assert(loaded.byId(7)->steps[7].extended && loaded.allowed(*loaded.byId(7)));
+  assert(loaded.byId(7)->ratio() == 1.75f);
   d.clear();
   loaded.writeResponse(d);
   assert(!d.overflowed() && d["profiles"].size() == MaxProfiles);
@@ -283,14 +284,18 @@ static void startsAndStops() {
   assert(allowed(p.byId(8)) && !allowed(pre));
   d["trialAck"] = true;
   assert(!allowed(pre));
-  d["recipeVersion"] = 2;
+  d["recipeVersion"] = 3;
   d["trialAck"] = "true";
   assert(!allowed(pre));
   d["trialAck"] = true;
   d["v"] = 3;
   assert(!allowed(pre));
   d["v"] = 4;
-  assert(allowed(pre));
+  assert(allowed(pre) && !allowed(p.byId(1)));
+  d["dose"] = 18;
+  assert(allowed(p.byId(1)));
+  d["trialAck"] = false;
+  assert(!allowed(p.byId(1)));
   Controller c;
   c.hydraulics = p.hydraulics;
   c.begin(1, 0, pre, 0, 0, p.trialFor(pre));

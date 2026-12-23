@@ -21,7 +21,8 @@ struct Stage {
   float weight;
   float until;  // >0: advance on rising threshold, stop on timeout (always upstream bar)
   Basis mode;
-  bool extended;  // Explicit per-stage request beyond the calibrated range. Omitted aggregate fields are false.
+  bool extended;  // Request beyond the calibrated range.
+  float ratio;    // 1:x, only on the final stage. Zero for time or fixed grams.
 };
 struct Profile {
   char name[65];
@@ -32,10 +33,26 @@ struct Profile {
   // with the same name or command remains an ordinary recipe.
   static const Profile& loadProfile() {
     static const Profile load = {
-      "負荷測定", 1, {{"負荷測定", false, false, 100, 20000, 0, 0, Basis::Sensor, false}}, false};
+      "負荷測定", 1, {{"負荷測定", false, false, 100, 20000, 0, 0, Basis::Sensor, false, 0}}, false};
     return load;
   }
   bool measurement() const { return calibration || this == &loadProfile(); }
+  float ratio() const {
+    return count >= 1 && count <= MaxStages ? steps[count - 1].ratio : 0;
+  }
+  static bool validRatio(float x) {
+    return x >= .1f && x <= 10 && roundf(x * 100) / 100 == x;
+  }
+  // Resolve once before starting. Scale units are 0.1 g, including ties.
+  float goalFor(float dose) const {
+    if (count < 1 || count > MaxStages) return NAN;
+    const auto& last = steps[count - 1];
+    if (!last.ratio) return last.weight;
+    if (last.weight || !validRatio(last.ratio) ||
+        !(dose >= 1 && dose <= 100 && roundf(dose * 10) / 10 == dose)) return NAN;
+    const long tenths = (lroundf(dose * 10) * lroundf(last.ratio * 100) + 50) / 100;
+    return tenths >= 10 && tenths <= 5000 ? tenths / 10.f : NAN;
+  }
   bool corrected() const {
     for(int i=0; i<count; ++i) if(steps[i].mode!=Basis::Sensor) return true;
     return false;
@@ -48,6 +65,8 @@ struct Profile {
     if(count<1 || count>MaxStages || (calibration && count!=7)) return false;
     for(int i=0; i<count; ++i) {
       const Stage& s=steps[i];
+      if(s.ratio && (measurement() || i != count-1 || s.weight || s.until || !validRatio(s.ratio))) return false;
+      if(s.weight && (i != count-1 || !(s.weight >= 1 && s.weight <= 500))) return false;
       if(s.extended && (s.mode==Basis::Sensor || s.target>MaxExtendedPuck)) return false;
       if(calibration && (s.mode!=Basis::Sensor || s.pressure!=(i!=6) || s.ramp ||
           s.duration!=8000 || s.weight!=0 || s.until!=0 ||
@@ -73,6 +92,7 @@ struct Controller {
   int index = 0;
   uint32_t owner = 0, started = 0, since = 0, last = 0, heartbeat = 0, elapsed = 0;
   bool needsScale = false;
+  float goalGrams = 0;
   float correction = 1.5f, peak = 0, previousGrams = 0, flowFloor = 0;
   uint32_t weightSequence = 0, lowSince = 0, flowSince = 0;
   bool weightSuspect = false;
@@ -101,18 +121,20 @@ struct Controller {
     reason = why;
   }
   void begin(uint32_t client, uint32_t now, const Profile* p, int power, float bar,
-             const Hydraulics* trial=nullptr) {
+             const Hydraulics* trial=nullptr, float dose=NAN) {
     puck = flow = drop = puckTarget = NAN;
     filteredFlow = trialFlow = 0;
+    goalGrams = 0;
+    needsScale = false;
     if (p && !p->allowed(hydraulics, trial)) return stop("model", now);
+    const float goal = p ? p->goalFor(dose) : 0;
+    if (!isfinite(goal) || (goal > 0 && !(goal > correction + .5f))) return stop("dose", now);
+    goalGrams = goal;
     trialHydraulics = trial && p && p->usesTrial() ? *trial : Hydraulics{};
-    needsScale = p && p->measurement();
+    needsScale = goalGrams > 0 || (p && p->measurement());
     peak = previousGrams = flowFloor = 0;
     weightSequence = lowSince = flowSince = 0;
     weightSuspect = false;
-    if (p)
-      for (int i = 0; i < p->count; i++)
-        if (p->steps[i].weight > 0) needsScale = true;
     owner = client;
     profile = p;
     index = 0;
@@ -173,7 +195,7 @@ struct Controller {
     if (needsScale && reading.fault) return stop(reading.fault, now);
     // Both full-output measurements require an uninterrupted scale signal.
     if (measuring && (!profile->calibration || index == 6) && !isfinite(grams)) return stop("scaleData", now);
-    if (needsScale && !measuring && reading.stopGrams >= profile->steps[profile->count - 1].weight - correction - .0001f)
+    if (goalGrams > 0 && reading.stopGrams >= goalGrams - correction - .0001f)
       return stop("weight", now);
     if (needsScale) {
       if (const char* fault = checkWeight(now, reading)) return stop(fault, now);
@@ -202,9 +224,8 @@ struct Controller {
     if (!measuring && (!sampleFlow(hydraulics, filteredFlow) ||
                        !sampleFlow(trialHydraulics, trialFlow))) return stop("model", now);
     const Stage* s = profile->steps + index;
-    if (s->weight > 0) {
-      if (now - since >= s->duration) return stop("threshold", now);
-    }
+    if (goalGrams > 0 && index == profile->count - 1 && now - since >= s->duration)
+      return stop("threshold", now);
     if (s->until > 0 && bar < s->until && now - since >= s->duration) return stop("threshold", now);
     if (now - since >= s->duration || (s->until > 0 && bar >= s->until)) {
       if (++index >= profile->count) return stop("done", now);
