@@ -4,7 +4,7 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  try{
  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
  let errors=[];page.on('pageerror',e=>{errors.push(String(e));console.log(e)})
- let shotStop='scale'
+ let shotStop='scale',stopMeta={}
  const html=fs.readFileSync(require('path').join(__dirname,'../src/page.h'),'utf8').split('R"HTML(')[1].split(')HTML"')[0]
  let config={kp:8,ki:3,drip:1.5,rev:1,profiles:[{name:'DOT 36 g',steps:[{name:'蒸らし',bar:true,value:3,ms:8000},{name:'抽出',bar:true,value:9,ms:40000,weight:36}]}]}
  await page.route('**/*',async route=>{
@@ -28,7 +28,7 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
    if(d.op==='save')config.profiles[d.i]=d.p
    config.rev++;await page.evaluate(r=>window.rev=r,config.rev)
   }
-  return route.fulfill({json:url.pathname==='/plans'?config:url.pathname==='/shot'?{stop:shotStop,samples:[[0,1],[200,9]]}:[1]})
+  return route.fulfill({json:url.pathname==='/plans'?config:url.pathname==='/shot'?{...stopMeta,stop:shotStop,samples:[[0,1],[200,9]]}:[1]})
  })
  await page.addInitScript(()=>{
   window.messages=[];window.rev=1;window.mass=0
@@ -151,6 +151,22 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  shotStop='scaleTimeout'
  await page.click('#list button:first-child')
  await page.waitForFunction(()=>document.getElementById('name').textContent.includes('重量の更新が600 ms途絶'))
+ shotStop='sync';stopMeta={stop_ms:5925,zc:{reason:'missing',interval_us:11000,period_us:10000}}
+ await page.click('#list button:first-child')
+ await page.waitForFunction(()=>document.getElementById('stopDetail').textContent.includes('11000 µs'))
+ assert((await page.textContent('#name')).includes('停止 5.925秒'))
+ shotStop='pressure';stopMeta={stop_ms:9698,stop_raw_bar:14.01,stop_avg_bar:13.751}
+ await page.click('#list button:first-child')
+ await page.waitForFunction(()=>document.getElementById('stopDetail').textContent.includes('瞬時圧 14.010 bar'))
+ assert((await page.textContent('#stopDetail')).includes('5点平均 13.751 bar'))
+ shotStop='weight';stopMeta={stop_ms:25000,high_ms:9698,high_raw_bar:14.01,high_avg_bar:13.751}
+ await page.click('#list button:first-child')
+ await page.waitForFunction(()=>document.getElementById('stopDetail').textContent.includes('上流圧 14 bar 到達 · 9.698秒'))
+ assert((await page.textContent('#name')).includes('目標重量で停止'))
+ shotStop='scale';stopMeta={}
+ await page.click('#list button:first-child')
+ await page.waitForFunction(()=>document.getElementById('name').textContent.includes('記録 0.2秒'))
+ assert.equal(await page.textContent('#stopDetail'),'')
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await tab('brew')
  await page.evaluate(()=>window.flag={save:'write',held:37,saved:1,ready:false})

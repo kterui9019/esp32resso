@@ -174,7 +174,8 @@ void record(uint32_t now){
   if(!pump.running() && (end || logbook.used==limit)) flushShot();
 }
 void halt(const char* why, uint32_t now) {
-  dimmer::off();
+  const auto trip = dimmer::off();  // Clear DIM before doing anything with telemetry.
+  if (shot.active) logbook.stopped.capture(now - shot.start, raw, pressure, grams, trip);
   scale::active(false);
   pump.stop(why, now);
   stoppedAt = now;
@@ -260,6 +261,7 @@ void process(float volts) {
                  : !isfinite(grams) ? "wait"
                                     : "ok";
     if (pump.running()) {
+      logbook.stopped.observe(now - shot.start, raw, pressure);
       if (gap)
         halt("stale", now);
       else {

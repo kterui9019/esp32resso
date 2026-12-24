@@ -40,13 +40,14 @@ for (const flow of [4,0,5]) q += (flow-q)/7
 near(compare[5][2],7-3-q/2)
 assert.deepEqual(previewCompensation(h,rows.map(r=>[...r,1,2,3])),compare)
 assert.deepEqual(previewCompensation(h,rows.map(r=>[...r.slice(0,3),null])),compare)
+assert.equal(previewCompensation(h,[[0,13.9,90,0],[50,14.1,90,1]]).length,2)
 const below = previewCompensation(h,[[0,0,40,0],[50,2,40,0],[100,4,40,0]])
 assert.deepEqual(below[1],[50,null,null])
 assert.equal(below[2][1],null)
 assert(below[2][2]>0)
 for (const samples of [null,[],[null],[[0,0,100]],[[-1,0,0,0]],
      [[0,0,0,0],[0,1,5,1]],[[0,0,30,0],[150,5,30,1]],
-     [[0,5,101,0]],[[0,5,NaN,0]],[[0,NaN,50,0]],[[0,null,50,0]],[[0,14,90,1]]]) {
+     [[0,5,101,0]],[[0,5,NaN,0]],[[0,NaN,50,0]],[[0,null,50,0]],[[0,17.49,90,1]]]) {
   assert.deepEqual(previewCompensation(h,samples),[])
 }
 for (const bad of [{pLoad:6},{qLoad:0},{qLoad:6},{q2:2},{p2:4},{u1:70},{q1:NaN},{u1:'40'}]) {

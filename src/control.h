@@ -187,9 +187,11 @@ struct Controller {
     if (!running()) return;
     elapsed = now - started;
     if (!isfinite(raw) || !isfinite(bar)) return stop("sensor", now);
-    if (raw >= 14 || bar >= 14) return stop("pressure", now);
     const float grams = reading.grams;
     const bool measuring = profile && profile->measurement();
+    // Dedicated measurements have their own abort criteria. During brewing
+    // pressure still drives PI, but a crossing alone is not an end condition.
+    if (measuring && (raw >= 14 || bar >= 14)) return stop("pressure", now);
     if (measuring && (reading.stopGrams >= 450 || (profile->calibration && (raw >= 10 || bar >= 10))))
       return stop("calibration", now);
     if (needsScale && reading.fault) return stop(reading.fault, now);

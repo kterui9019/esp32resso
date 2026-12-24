@@ -317,7 +317,7 @@ static void startsAndStops() {
   assert(!c.running() && !strcmp(c.reason, "scale"));
   c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
   c.update(50, 14, 6, true, 0);
-  assert(!c.running() && !strcmp(c.reason, "pressure"));
+  assert(c.running() && c.target<=13 && c.output<=100);
   c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
   for (unsigned t = 50; t <= 48000; t += 50) {
     c.heartbeat = t;

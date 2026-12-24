@@ -231,7 +231,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <section class="panel">
 <div class="row"><h2>ショット履歴</h2><button id="reload">更新</button></div>
 <small id="space">空き容量を確認中…</small><div id="recovery"></div>
-<div id="detail" hidden><p id="name"></p><small><span class="mint">━ 圧力 bar</span>　<span class="gold">━ 出力 %</span>　<span class="blue">━ 重量 g（0〜100）</span></small><canvas id="plot"></canvas><p id="archiveKey" class="violet"></p>
+<div id="detail" hidden><p id="name"></p><p id="stopDetail" class="gold"></p><small><span class="mint">━ 圧力 bar</span>　<span class="gold">━ 出力 %</span>　<span class="blue">━ 重量 g（0〜100）</span></small><canvas id="plot"></canvas><p id="archiveKey" class="violet"></p>
 <div class="row"><a id="download" download>JSONを保存</a><button id="close">閉じる</button></div></div>
 <div id="list"></div>
 </section>
@@ -810,6 +810,19 @@ async function recoveryAction(action){
 }
 for(const b of $('rescue').querySelectorAll('button'))b.onclick=()=>recoveryAction(b.dataset.act)
 
+function shotStopDetail(d){
+  const z=d.zc
+  if(d.stop==='sync'&&z){
+    const causes={extra:'短い信号が連続',interval:'信号間隔が範囲外',frequency:'周期の切り替わり',missing:'次の信号が届かず',refresh:'出力更新の遅れ',duration:'運転時間の上限',invalid:'出力指令を受理できず'}
+    const gap=['extra','interval','frequency','missing'].includes(z.reason)
+    return (causes[z.reason]||'同期異常')+(gap?' · 基準から '+z.interval_us+' µs（通常 '+z.period_us+' µs）':'')
+  }
+  if(d.stop==='pressure'&&Number.isFinite(d.stop_raw_bar)&&Number.isFinite(d.stop_avg_bar))
+    return '停止時の瞬時圧 '+num(d.stop_raw_bar,3)+' bar · 5点平均 '+num(d.stop_avg_bar,3)+' bar'
+  if(Number.isFinite(d.high_ms)&&Number.isFinite(d.high_raw_bar)&&Number.isFinite(d.high_avg_bar))
+    return '上流圧 14 bar 到達 · '+num(d.high_ms/1000,3)+'秒（瞬時 '+num(d.high_raw_bar,3)+' / 平均 '+num(d.high_avg_bar,3)+' bar）'
+  return ''
+}
 async function show(id){
   const url='/shot?id='+id
   const data=await (await api(url)).json();stored=data.samples
@@ -821,7 +834,9 @@ async function show(id){
     if(goal>0)$('archiveKey').textContent+=' 目標 '+num(goal,1)+' bar 時の推定最高圧 '+(Number.isFinite(peak)?num(peak,1)+' bar':'—')
   }
   $('detail').hidden=false
-  $('name').textContent='ショット #'+id+'　'+(stored[stored.length-1][0]/1000).toFixed(1)+'秒　上流最大 '+stored.reduce((m,r)=>Math.max(m,r[1]),0).toFixed(2)+' bar'+(data.final_g!=null?'　最終 '+data.final_g.toFixed(1)+' g':'')+'　'+(data.name||'')+' '+(reasons[data.stop]||'')
+  $('stopDetail').textContent=shotStopDetail(data)
+  const duration=Number.isFinite(data.stop_ms)?'停止 '+(data.stop_ms/1000).toFixed(3)+'秒':'記録 '+(stored[stored.length-1][0]/1000).toFixed(1)+'秒'
+  $('name').textContent='ショット #'+id+'　'+duration+'　上流最大（平均） '+stored.reduce((m,r)=>Math.max(m,r[1]),0).toFixed(2)+' bar'+(data.final_g!=null?'　最終 '+data.final_g.toFixed(1)+' g':'')+'　'+(data.name||'')+' '+(reasons[data.stop]||'')
   if(data.dose_g>0&&data.ratio>0&&data.target_g>0){
     const final=Number.isFinite(data.final_g)?' · 実績 1:'+num(data.final_g/data.dose_g,2):''
     $('name').textContent+='　粉量 '+Number(data.dose_g.toFixed(1))+' g · 1:'+Number(data.ratio.toFixed(2))+' → 目標 '+Number(data.target_g.toFixed(1))+' g'+final
@@ -859,7 +874,7 @@ $('zero').onclick=async()=>{
   catch(e){$('notice').textContent='校正できません。無負荷でセンサーの接続と出力を確認してください。'}
 }
 let cfg,ws,me=0,frame,requested=0
-const reasons={dose:'粉量と抽出目標を確認してください',dry:'通水を確認できず最大出力の前に停止',model:'補正値または上限を確認してください',calibration:'校正の圧力・重量上限で停止',partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'ゼロクロス異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止',
+const reasons={dose:'粉量と抽出目標を確認してください',dry:'通水を確認できず最大出力の前に停止',model:'補正値または上限を確認してください',calibration:'校正の圧力・重量上限で停止',partial:"測定中断までの記録",stop:'停止しました',sensor:'センサー異常で停止',pressure:'14 bar 到達で停止',time:'120秒で停止',sync:'Z-C同期・出力制御の異常で停止',stale:'制御遅延で停止',offline:'通信切断で停止',threshold:'目標未到達のため時間上限で停止',done:'抽出完了',weight:'目標重量で停止',scale:'重量を確認できず停止',
   scaleLost:'DOT 切断で停止',scaleUnit:'DOT の g 表示を確認できず停止',
   scaleOver:'DOT 過負荷で停止',scaleRange:'重量が計測範囲外のため停止',
   scaleTimeout:'重量の更新が600 ms途絶えたため停止',scaleData:'重量データが無効のため停止',
@@ -1481,7 +1496,9 @@ function previewCompensation(h,samples) {
         !Number.isInteger(u) || u < 0 || u > 100) return []
     // Missing samples break the filter state. Never bridge the gap or invent
     // pressure during the post-stop tail, even if residual pressure is high.
-    if (!Number.isFinite(p) || p < 0 || p >= 14 || (last !== null && ms-last >= 150)) {
+    // ADC input <= 4.75 V, zero >= 0.38 V, 4 bar/V. A 14 bar
+    // observation is possible in a normal shot, even at nonzero output.
+    if (!Number.isFinite(p) || p < 0 || p > 17.48 || (last !== null && ms-last >= 150)) {
       if (u > 0) return []
       filtered = 0
     } else if (last !== null) {

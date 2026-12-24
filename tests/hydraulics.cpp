@@ -57,7 +57,7 @@ static void extendedPressure() {
   for (bool instant : {true, false}) {
     c.begin(1, 0, &p, 0, 0, &h);
     c.update(50, instant ? 14 : 12, instant ? 12 : 14, true, 0);
-    assert(!c.running() && c.output == 0 && !strcmp(c.reason, "pressure"));
+    assert(c.running() && c.target<=13 && c.output<=100);
   }
   c.begin(1, 0, &p, 0, 0, &h);
   c.trialFlow = NAN;
@@ -133,7 +133,7 @@ static void sharedCalibration() {
   assert(!c.running() && !strcmp(c.reason,"model")); // no stale snapshot
   c.begin(1,0,&p,0,0,&shared);
   c.update(50,14,0,true,0);
-  assert(!c.running() && !strcmp(c.reason,"pressure"));
+  assert(c.running() && c.index==0 && c.output==100);
 }
 
 int main() {

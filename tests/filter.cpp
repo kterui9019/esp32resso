@@ -1,6 +1,7 @@
 #include "../src/replay.h"
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 static Phase syncAt(uint32_t end, unsigned d, int pct) {
   Phase p;
@@ -11,6 +12,63 @@ static Phase syncAt(uint32_t end, unsigned d, int pct) {
   }
   assert(p.set(end,pct,true));
   return p;
+}
+static void checkTrip(unsigned d){
+  const uint32_t start=0xfffff000u, t=start+d; // first crossing wraps micros()
+  Phase p=syncAt(start,d,95);
+  assert(!p.trip.label() && p.crossing(t));
+  assert(!p.crossing(t+650) && !p.crossing(t+754) && !p.trip.label());
+  assert(p.crossing(t+810) && !p.armed && p.faults==1 && p.losses==1);
+  assert(!strcmp(p.trip.label(),"extra") && p.trip.shortCount==3);
+  assert(p.trip.intervalUs==810 && p.trip.elapsedUs==d+810 && p.trip.periodUs==d && p.trip.power==95);
+  // Later edges, timeout, a rejected start and a sync recovery must not replace it.
+  p.tick(t+15000);
+  assert(!p.set(t+15000,0,true));
+  for(unsigned i=2;i<=11;i++)p.crossing(t+i*d);
+  const uint32_t next=t+11*d;
+  assert(p.ready(next) && !p.set(next,95,false));
+  p.offAt(next);
+  assert(!strcmp(p.trip.label(),"extra") && p.trip.intervalUs==810);
+  assert(p.set(next,75,true) && !p.trip.label() && !p.trip.shortCount && !p.trip.power);
+  p.offAt(next+10);
+  p.tick(next+20000);
+  assert(!p.trip.label()); // normal switch-off, no armed trip
+  p=syncAt(start,d,0);
+  assert(!p.crossing(start+754) && p.crossing(start+2100));
+  assert(!strcmp(p.trip.label(),"interval") && p.trip.shortCount==1 && p.trip.periodUs==d);
+  assert(p.trip.intervalUs==2100 && p.trip.power==0);
+  p=syncAt(start,d,60);
+  const unsigned other=d==10000?8333:10000;
+  p.crossing(start+other);
+  assert(!strcmp(p.trip.label(),"frequency") && p.trip.intervalUs==other && p.trip.periodUs==d);
+  // Timer, controller refresh and an explicit off after hz() all detect silence.
+  for(unsigned method=0;method<3;method++){
+    p=syncAt(start,d,70);
+    p.crossing(start+754);
+    const uint32_t deadline=t+1000;
+    assert(p.ready(deadline-1) && !p.ready(deadline));
+    if(method==0)assert(!p.tick(deadline));
+    if(method==1)assert(!p.set(deadline,0,false));
+    if(method==2)p.offAt(deadline);
+    assert(!p.armed && !strcmp(p.trip.label(),"missing") && p.trip.periodUs==d);
+    assert(p.trip.intervalUs==d+1000 && p.trip.elapsedUs==d+1000 && p.trip.shortCount==1);
+    assert(!p.faults && p.losses==(method==0?1u:0u));
+  }
+  p=syncAt(start,d,85);
+  assert(!p.set(start+100,101,false) && !strcmp(p.trip.label(),"invalid") && p.trip.power==85);
+  for(bool useTimer: {false,true}){
+    for(uint32_t limit: {150000u,120000000u}){
+      p=syncAt(start,d,55);
+      for(uint32_t at=d;at<limit;at+=d){
+        p.crossing(start+at);
+        if(limit>150000)assert(p.set(start+at,55,false));
+      }
+      if(useTimer)assert(!p.tick(start+limit));
+      else assert(!p.set(start+limit,90,false));
+      assert(!p.armed && !strcmp(p.trip.label(),limit==150000?"refresh":"duration"));
+      assert(p.trip.elapsedUs==limit && p.trip.periodUs==d && p.trip.power==55);
+    }
+  }
 }
 static void check(unsigned d){
   const uint32_t start=0xffffd800u;
@@ -83,6 +141,7 @@ static void replayShot(int pct){
 }
 int main(){
   assert(replay::check());
+  checkTrip(10000);checkTrip(8333);
   check(10000);check(8333);
   for(int pct=0;pct<=100;++pct) replayShot(pct);
   puts("ZC replay OK: 96 intervals, 28 skipped, 68 valid, 50Hz, 0-100%, no restart, timeout and fault OK");

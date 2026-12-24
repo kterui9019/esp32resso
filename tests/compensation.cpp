@@ -46,7 +46,9 @@ int main(){
   c.update(100,6,6,true);
   assert(c.puck==1 && c.target==7);
   c.update(150,14,6,true);
-  assert(!c.running() && !strcmp(c.reason,"pressure"));
+  assert(c.running() && c.target==7);
+  c.update(200,14,14,true);
+  assert(c.running() && !c.output);
   a.steps[0].target=8.1;
   assert(!p.allowed(a));
   a.steps[0].mode=Basis::Dynamic;
@@ -62,7 +64,7 @@ int main(){
     if(t>1000)assert(isfinite(c.flow) && c.flow>=0);
   }
   c.update(3050,10,14,true);
-  assert(!c.running() && !strcmp(c.reason,"pressure"));
+  assert(c.running() && c.target<=8.61 && c.output<=100);
   c.hydraulics.qLoad=0;
   c.begin(1,0,&a,0,0);
   assert(!c.running() && c.output==0);

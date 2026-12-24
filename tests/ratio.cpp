@@ -65,7 +65,13 @@ int main() {
   assert(stopped("scale"));
   start(18);
   c.update(50, 14, 2, true, 0);
-  assert(stopped("pressure"));
+  assert(c.running() && c.needsScale);
+  c.update(100,14.1f,14,true,34.5f);
+  assert(stopped("weight"));
+  start(14);
+  c.last = c.since = 5875;
+  c.update(5925,10.7f,10.65f,false,4.3f);
+  assert(stopped("sync"));
 
   last.ratio = 0;
   last.weight = 36;
