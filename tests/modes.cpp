@@ -131,8 +131,59 @@ static void ramps() {
   assert(c.running() && c.index == 1 && isfinite(c.from) && isfinite(c.target));
 }
 
+static void descending() {
+  Plans p = settings();
+  // Synthetic trial with 6.25 bar of calibrated headroom.
+  p.trial.hydraulics = p.hydraulics;
+  p.trial.hydraulics.pLoad = 12.75f;
+  assert(p.trial.valid());
+  p.bindRecipes();
+  auto& recipe = p.items[2];
+  assert(recipe.steps[0].extended && recipe.steps[1].extended && p.allowed(recipe));
+  Controller c;
+  c.hydraulics = p.hydraulics;
+  c.begin(1, 0, &recipe, 0, 0, p.trialFor(&recipe), 14);
+  for (unsigned t = 50; t < 30000; t += 50) {
+    c.heartbeat = t;
+    c.update(t, 12, 12, true, 0);
+    assert(c.running() && c.target <= 13 && c.output >= 0 && c.output <= 100);
+    const float goal = t <= 12000 ? 9.f : 9.f - (t - 12000) / 6000.f;
+    assert(fabsf(c.puckTarget - goal) < 1e-5f);
+    if (t == 12000) assert(c.from == 9 && c.target == 13);
+  }
+  c.update(30000, 12, 12, true, 0);
+  assert(!c.running() && !strcmp(c.reason, "threshold"));
+  // Do not inherit the extended flag, a percentage, or an instantaneous step.
+  recipe.steps[2] = recipe.steps[1];
+  recipe.steps[1].ratio = 0;
+  recipe.count = 3;
+  p.bindRecipes();
+  assert(recipe.steps[1].extended && !recipe.steps[2].extended);
+  recipe.steps[1].ramp = false;
+  p.bindRecipes();
+  assert(!recipe.steps[1].extended);
+  recipe.steps[1].ramp = true;
+  recipe.steps[0].pressure = false;
+  recipe.steps[0].target = 100;
+  p.bindRecipes();
+  assert(!recipe.steps[1].extended);
+  recipe = Plans::preset(2);
+  p.trial = Plans::Trial{};
+  p.hydraulics.pLoad = 13;
+  p.bindRecipes();
+  assert(recipe.steps[1].mode == Basis::Dynamic && recipe.steps[1].extended);
+  p.hydraulics = Hydraulics{};
+  p.hydraulics.fixed = 5;
+  p.bindRecipes();
+  assert(recipe.steps[1].mode == Basis::Fixed && recipe.steps[1].extended);
+  p.hydraulics.fixed = 4;
+  p.bindRecipes();
+  assert(!recipe.steps[0].extended && !recipe.steps[1].extended);
+}
+
 int main() {
   profiles();
   ramps();
+  descending();
   puts("Global recipe basis, transitions, calibration lockout and reset OK");
 }

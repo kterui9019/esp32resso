@@ -23,6 +23,14 @@ inline bool check() {
   }
   if (!test.ready(now) || test.period != 10000 || test.ignored != 28 ||
       test.inputs != 97 || test.faults != 0 || test.losses != 0) return false;
-  return !test.tick(now + 66000) && !test.ready(now + 66000) && test.losses == 1;
+  if (test.tick(now + 66000) || test.ready(now + 66000) || test.losses != 1) return false;
+  // Exercise the isolated-burst path without touching DIM or any live state.
+  Phase burst;
+  for (uint32_t t = 0; t <= 90000; t += 10000) burst.crossing(t);
+  if (!burst.set(90000, 67, true) || !burst.crossing(100000) ||
+      burst.crossing(100630) || burst.crossing(100665) || burst.crossing(100708) ||
+      burst.edge != 100000 || !burst.pending || burst.trip.filteredBursts != 1) return false;
+  return !burst.tick(111000) && !burst.armed && !burst.pending &&
+         burst.trip.reason == Phase::Trip::Reason::Missing;
 }
 }

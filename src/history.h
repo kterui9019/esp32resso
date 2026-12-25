@@ -54,6 +54,7 @@ struct StopInfo {
       doc["high_raw_bar"] = highRaw;
       doc["high_avg_bar"] = highAverage;
     }
+    if (zc.filteredBursts) doc["zc_bursts"] = zc.filteredBursts;
     if (zc.label()) {
       JsonObject z = doc.createNestedObject("zc");
       z["reason"] = zc.label();
@@ -102,7 +103,7 @@ struct Archive {
     if(from>=end || end>used) return Empty;
     // Reuse the stack space for the sample buffer after writing the header.
     {
-      StaticJsonDocument<JSON_OBJECT_SIZE(20)+JSON_OBJECT_SIZE(6)+128> doc;
+      StaticJsonDocument<JSON_OBJECT_SIZE(21)+JSON_OBJECT_SIZE(6)+128> doc;
       stopped.write(doc);
       if (ratio>0) {
         doc["dose_g"]=roundf(dose*10)/10.;

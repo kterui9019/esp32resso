@@ -14,7 +14,6 @@
   const loadProfile={name:'負荷測定',loadTest:true,steps:[{...phase('負荷測定',100,20),bar:false}]}
   const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,recipeVersion:3,needsCalibration:false}
   const profileAt=i=>i===10?loadProfile:i===8?calibrationProfile:profiles[i]
-  const usesTrial=plan=>plan?.steps.some(s=>s.mode==='trial')
   const corrected=s=>['fixed','dynamic','trial'].includes(s.mode)
   const modelFor=mode=>mode==='trial'?plans.trial?.hydraulics:plans.hydraulics
   function globalMode(){
@@ -28,11 +27,13 @@
     const mode=globalMode(),h=modelFor(mode)
     if(mode!=='sensor')plans.needsCalibration=true
     const limit=mode==='fixed'?13-h.fixed:h.pLoad?h.pLoad-h.pMax:Infinity
-    for(const plan of profiles)for(const step of plan.steps){
+    for(const plan of profiles)for(const [i,step] of plan.steps.entries()){
       if(!step.bar)continue
       if(mode==='sensor')delete step.mode
       else step.mode=mode
-      if(step.value>limit+1e-6)step.extended=true
+      const prev=plan.steps[i-1]
+      const peak=step.ramp&&prev?.bar?Math.max(prev.value,step.value):step.value
+      if(peak>limit+1e-6)step.extended=true
       else delete step.extended
     }
   }
@@ -247,7 +248,6 @@
         const plan=profileAt(d.index)
         const measuring=plan?.calibration||plan?.loadTest
         if(d.index!==-1&&(d.v!==4||(!measuring&&(d.recipeVersion!==plans.recipeVersion||!validProfile(plan)))))return
-        if(usesTrial(plan)&&d.trialAck!==true)return
         if(measuring&&d.calAck!==true)return
         const target=shotTarget(plan,d.dose)
         if(!target||((measuring||target.goalGrams)&&Math.abs(g)>.3))return

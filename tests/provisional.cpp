@@ -282,20 +282,17 @@ static void startsAndStops() {
   assert(!allowed(pre) && !allowed(p.byId(0)) && !allowed(p.byId(8)));
   d["calAck"] = true;
   assert(allowed(p.byId(8)) && !allowed(pre));
-  d["trialAck"] = true;
-  assert(!allowed(pre));
+  // Consent belongs to saveTrial. A recipe needs no extra acknowledgement,
+  // while measurements still require their own preflight check.
+  d.remove("calAck");
   d["recipeVersion"] = 3;
-  d["trialAck"] = "true";
-  assert(!allowed(pre));
-  d["trialAck"] = true;
+  assert(allowed(pre) && !allowed(p.byId(8)) && !allowed(p.byId(10)));
   d["v"] = 3;
   assert(!allowed(pre));
   d["v"] = 4;
   assert(allowed(pre) && !allowed(p.byId(1)));
   d["dose"] = 18;
   assert(allowed(p.byId(1)));
-  d["trialAck"] = false;
-  assert(!allowed(p.byId(1)));
   Controller c;
   c.hydraulics = p.hydraulics;
   c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
@@ -333,5 +330,5 @@ int main() {
   sharedTrial();
   fullPlans();
   startsAndStops();
-  puts("Global calibration, one-time recipe reset, acknowledgements and stop guards OK");
+  puts("Global calibration, one-time recipe reset, calibration consent and stop guards OK");
 }

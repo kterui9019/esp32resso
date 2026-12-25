@@ -6,6 +6,7 @@ struct Phase {
     enum class Reason : uint8_t { None, Extra, Interval, Frequency, Missing, Refresh, Duration, Invalid };
     Reason reason = Reason::None;
     uint32_t elapsedUs = 0, intervalUs = 0, periodUs = 0, shortCount = 0, power = 0;
+    uint32_t filteredBursts = 0;  // isolated third edges ignored since arming
     // Only translate to strings outside interrupt context.
     const char* label() const {
       switch (reason) {
@@ -22,8 +23,10 @@ struct Phase {
   } trip;
   uint32_t edge = 0, period = 0, refresh = 0, start = 0, delay = 0;
   static constexpr uint32_t blankUs = 2000;
+  static constexpr uint32_t burstUs = 1000;
   uint32_t inputs = 0, ignored = 0, faults = 0, losses = 0, lastSkip = 0;
   unsigned shortRun = 0;
+  bool previousBurst = false;
   unsigned good = 0, power = 0;
   bool armed = false, pending = false, high = false, seen = false;
   // Capture before changing the reference period, resetting shortRun, or
@@ -58,13 +61,18 @@ struct Phase {
   inline __attribute__((always_inline)) bool crossing(uint32_t now) {
     ++inputs;
     const uint32_t d = now - edge;
-    if (seen && d < blankUs && shortRun < 2) {
+    // After lock, tolerate one isolated burst of three duplicates inside
+    // the first millisecond. Never slide the window or extend the deadline.
+    const bool burst = shortRun == 2 && d < burstUs && armed && good >= 8 && !previousBurst;
+    if (seen && d < blankUs && (shortRun < 2 || burst)) {
+      if (burst) ++trip.filteredBursts;
       ++shortRun;
       ++ignored;
       lastSkip = d;
       return false;
     }
     const unsigned shorts = shortRun;
+    previousBurst = shorts == 3;
     shortRun = 0;
     const bool hadEdge = seen;
     seen = true;

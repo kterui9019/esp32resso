@@ -121,8 +121,8 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 #fitRows b{display:inline-block;min-width:2em}#fitRows small{display:block;margin-top:2px}
 .violet{color:#c4a4ff}#estimates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:0 0 10px;text-align:center}
 #estimates small{font-size:11px}#estimates b{display:block;font-weight:580;font-size:14px}
-#calWarning,#trialWarning{color:var(--orange);display:flex;align-items:center;gap:10px;margin-bottom:12px}
-#calAck,#trialAck{width:22px;flex:none;margin:0}
+#calWarning{color:var(--orange);display:flex;align-items:center;gap:10px;margin-bottom:12px}
+#calAck{width:22px;flex:none;margin:0}
 #trialSaved,#trialOffer{border-left:3px solid var(--orange);padding:3px 12px 10px;margin:12px 0;background:#222a30}
 #quickApply{width:100%;background:var(--orange);color:#24170b;border:0;margin-top:8px}
 #quickFields>div{border-bottom:1px solid var(--line);padding:6px 0}
@@ -193,7 +193,6 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <p id="rangeStatus" class="gold"></p>
 <label id="calWarning" hidden><input type="checkbox" id="calAck"><span id="calConsent"></span></label>
 <button id="returnCal" hidden>校正画面に戻る</button>
-<label id="trialWarning" hidden><input type="checkbox" id="trialAck"><span id="trialConsent"></span></label>
 <div class="deck">
 <div class="graph">
 <div class="graphHead"><div class="stat"><h2 id="stage">待機中</h2></div><small id="scopeLabel">直近 60 秒</small></div>
@@ -372,7 +371,7 @@ let points=[],stored=[],lastId,selected,lastUpdate=0
 let screen='brew',preview=false,trace=[],holdUntil=0,phaseKey='',plotStamp=0
 function go(name){
   if(name!=='settings')$('network').open=false
-  if(name!=='brew')$('trialAck').checked=$('calAck').checked=false
+  if(name!=='brew')$('calAck').checked=false
   if(name==='recipes'&&screen!==name&&!dirty&&cfg?.profiles[+$('mode').value]&&$('editPick').value!==$('mode').value){
     $('editPick').value=$('mode').value;edit()
   }
@@ -1411,7 +1410,6 @@ function modelIssue(h){
 }
 // The shared calibration is read from /plans, never from unsaved input fields.
 const sharedModel=()=>cfg?.trial?.hydraulics
-const usesTrial=p=>!!p?.steps.some(s=>s.mode==='trial')
 const barLimit=value=>num(Math.floor((value+1e-6)*10)/10,1)
 const capText=h=>barLimit(h.pLoad-h.pMax)
 function pressureRange(mode){
@@ -1439,9 +1437,9 @@ function rangeNote(s){
   if(!s?.extended)return ''
   const r=pressureRange(s.mode)
   if(!outside(s.value,r))return ''
-  const advisory=r.model?'校正の目安 '+barLimit(r.limit)+' bar 超。推定精度に注意。':''
+  const advisory=r.model?barLimit(r.limit)+' bar 超は参考値です。':''
   if(r.model&&s.value+r.model.pMax<=13)return advisory
-  return advisory+(s.value+r.minDrop>13?'上流目標13 barの制限で '+s.value+' bar は未達の見込みです。':'上流目標の上限は13 barです。')
+  return advisory+(s.value+r.minDrop>13?'上流目標の上限 13 bar では '+s.value+' bar に届かない見込みです。':'上流目標の上限は 13 bar です。')
 }
 function pressureStatus(p,f,run){
   if(!run)return p?.steps.map(rangeNote).find(Boolean)||''
@@ -1819,7 +1817,6 @@ function dashboard(f,run,own,manual,p,goal){
       $('desc').append(el);time+=s.ms
     })
     $('summary').textContent=(p.steps.some(s=>s.weight||s.ratio)?'最長 ':'合計 ')+time/1000+'秒'+(w?' · 停止判定 '+Number((w-cfg.drip).toFixed(1))+' g':'')
-    $('trialConsent').textContent=usesTrial(p)&&cfg.trial?'暫定校正を使用 · 給水、受け容器'+(w?'、DOT':'')+'を確認しました。':''
     $('calConsent').textContent=(p.loadTest?'負荷測定 · 100%で20秒。粉なしの加圧バスケットを装着し、':'空流し · 56秒、最後は100%。ホルダーを外し、')+'給水・受け容器・DOTを確認しました。'
     const active=$('desc').querySelector('.now')
     if(active)$('desc').scrollLeft=active.offsetLeft-$('desc').offsetLeft
@@ -1828,8 +1825,6 @@ function dashboard(f,run,own,manual,p,goal){
  $('rangeStatus').textContent=fresh()?pressureStatus(p,f,run):''
  $('returnCal').hidden=$('calWarning').hidden=!measuring(p)||busy||!!f.rec
  if($('calWarning').hidden||!fresh()||screen!=='brew')$('calAck').checked=false
- $('trialWarning').hidden=!usesTrial(p)||!cfg?.trial||busy||!!f.rec
- if($('trialWarning').hidden||!fresh()||screen!=='brew')$('trialAck').checked=false
  $('hydroFields').disabled=$('editFields').disabled=$('tuning').disabled=busy||!!f.rec||!cfg||writingTrial
  // Keep stop reachable through zero-output phases and stale telemetry,
  // even on a second phone. Post-shot logging by itself is not a run.
@@ -1841,7 +1836,6 @@ function render(){
   const f=frame||{},own=f.owner===me&&me!==0,run=!!f.owner,manual=$('mode').value==='-1'
   networkButtons()
   const p=current(),goal=brewGoal(p,f),w=goal.grams
-  const isTrial=usesTrial(p)
   const issue=goal.issue||stepIssue(p?.steps)
   dashboard(f,run,own,manual,p,goal)
   const blocked=f.startState==='pressure'
@@ -1851,7 +1845,6 @@ function render(){
     f.post?'停止後の記録を保存中':f.startState==='samples'?'圧力測定の安定待ち':blocked?pressureReason+(!f.hz?' · ゼロクロス信号待ち':''):!f.hz?'ゼロクロス信号待ち':!cfg||cfg.rev!==f.rev?'設定を読み込み中':
     f.rec?'記録中':!f.ready?'残圧または測定の安定待ち':issue?issue:(w||measuring(p))&&(f.ble!=='ok'||f.g==null||Math.abs(f.g)>.3)?'DOT 接続後、風袋引きしてください':manual&&!+$('speed').value?'設定出力を選んでください':''
   if(!problem&&measuring(p)&&!$('calAck').checked)problem=(p.loadTest?'負荷測定':'空流し')+'の準備を確認してください'
-  if(!problem&&isTrial&&!$('trialAck').checked)problem='暫定値の使用を確認してください'
   $('start').disabled=screen!=='brew'||!!problem||run||!!requested||writingTrial||!me
   const link=ws?.readyState===1
   const note=run?(!fresh()?'通信遅延 · 抽出状態を確認':own?(p&&f.phaseId>=0?'フェーズ '+(f.phaseId+1)+' / '+p.steps.length+'　'+f.stage:'手動抽出中'):'ほかの端末で抽出中'):requested?'開始を確認中…':screen==='brew'?[reasons[f.why],problem].filter(Boolean).join(' · ')||'抽出準備完了':''
@@ -1861,8 +1854,8 @@ function render(){
   document.querySelector('footer').hidden=screen!=='brew'&&!run&&!requested&&!$('status').textContent&&link
 
 }
-$('trialAck').onchange=$('calAck').onchange=render
-$('mode').onchange=()=>{$('trialAck').checked=$('calAck').checked=false;preview=false;render();redraw()}
+$('calAck').onchange=render
+$('mode').onchange=()=>{$('calAck').checked=false;preview=false;render();redraw()}
 $('jump').onclick=()=>go('brew')
 $('switchView').onclick=()=>{preview=!preview;render();redraw()}
 for(const [id,d] of [['less',-1],['more',1]])$(id).onclick=()=>{
@@ -1877,11 +1870,10 @@ $('speed').oninput=()=>{
 $('start').onclick=()=>{
   if($('start').disabled||!fresh())return
   if(measuring(current())&&!$('calAck').checked)return
-  const index=+$('mode').value,isTrial=usesTrial(current()),trialAck=isTrial&&$('trialAck').checked
-  if(isTrial&&!trialAck)return
+  const index=+$('mode').value
   const goal=brewGoal(current(),frame)
   if(goal.issue)return render()
-  preview=false;send('start',{v:4,recipeVersion:3,...(goal.ratio?{dose:goal.dose}:{}),calAck:$('calAck').checked,trialAck,index,power:+$('speed').value,rev:cfg.rev})
+  preview=false;send('start',{v:4,recipeVersion:3,...(goal.ratio?{dose:goal.dose}:{}),calAck:$('calAck').checked,index,power:+$('speed').value,rev:cfg.rev})
   requested=Date.now();$('status').textContent='';render()
 }
 $('stop').onclick=()=>{
@@ -1996,7 +1988,7 @@ async function load(index){
   try{
     const data=await (await api('/plans')).json()
     const mode=index??+$('mode').value
-    cfg=data;$('trialAck').checked=$('calAck').checked=false;loadModel()
+    cfg=data;$('calAck').checked=false;loadModel()
     $('mode').replaceChildren(new Option('手動','-1'));$('editPick').replaceChildren()
     cfg.profiles.forEach((p,i)=>{for(const id of ['mode','editPick'])$(id).add(new Option(p.name,i))})
     const tools=document.createElement('optgroup')
@@ -2085,7 +2077,7 @@ function connect(){
       '実入力 '+f.zRaw+' 件　除外 '+f.zSkip+' 件',
       '直近の除外間隔 '+(f.zSkip?f.zLast+' µs':'—'),
       '異常間隔 '+f.zFault+' 件　同期喪失 '+f.zLoss+' 回',
-      '直前の基準から2,000 µs未満を最大2件除外。3件目は同期を解除します。'
+      '基準から2 ms未満の重複は2件まで除外。運転中は1 ms未満の3件目も、前の半周期に3件なければ除外します。'
     ].join('\n')
     $('ble').textContent=f.ble==='search'?(links[f.link]||bleLabels.search):f.ble==='invalid'?'DOT · '+(issues[f.fault]||'データ異常'):bleLabels[f.ble]
     $('useGram').hidden=!!f.rec||f.link!=='stream'||f.unit===0||f.rx<5

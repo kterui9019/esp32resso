@@ -64,8 +64,12 @@ struct Plans {
     for (int j = 0; j < p.count; ++j) {
       auto& s = p.steps[j];
       s.mode = s.pressure ? mode : Basis::Sensor;
-      s.extended = s.pressure && (dynamic ? !model.withinLoad(s.target + model.pMax)
-                                         : mode == Basis::Fixed && s.target + model.fixed > 13);
+      // A descending pressure ramp also requests its starting pressure.
+      // Use the two setpoints, never a prior step's flag or power percentage.
+      const float peak = s.pressure && s.ramp && j && p.steps[j-1].pressure
+          ? fmaxf(p.steps[j-1].target, s.target) : s.target;
+      s.extended = s.pressure && (dynamic ? !model.withinLoad(peak + model.pMax)
+                                         : mode == Basis::Fixed && peak + model.fixed > 13);
     }
   }
   void bindRecipes() {
@@ -86,8 +90,7 @@ struct Plans {
     if (d["v"] != 4) return false;
     if (p.measurement()) {
       if (!acknowledged(d["calAck"])) return false;
-    } else if (d["recipeVersion"] != int(RecipeVersion) ||
-               (p.usesTrial() && !acknowledged(d["trialAck"]))) return false;
+    } else if (d["recipeVersion"] != int(RecipeVersion)) return false;
     if (!allowed(p)) return false;
     if (!p.ratio()) return true;
     if (!range(d["dose"], 1, 100)) return false;

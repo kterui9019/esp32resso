@@ -96,7 +96,8 @@ int main(){
   assert(phase.set(90000,95,true));
   phase.crossing(90754);
   phase.crossing(90840);
-  phase.crossing(90885);
+  assert(!phase.crossing(90885) && phase.armed);
+  phase.crossing(90910);
   assert(!phase.armed);
   a.stopped.observe(1000,13.9f,13.8f);
   a.stopped.observe(1050,14.01f,13.9f);
@@ -108,15 +109,16 @@ int main(){
   assert(d["stop_ms"]==5925 && d["stop_weight_g"]==4.3 && d["final_g"]==8);
   assert(d["high_ms"]==1050 && fabs(d["high_raw_bar"].as<float>()-14.01f)<.001f);
   assert(d["zc"]["reason"]=="extra" && d["zc"]["period_us"]==10000);
-  assert(d["zc"]["short_count"]==3 && d["zc"]["interval_us"]==885);
-  assert(d["zc"]["power"]==95 && d["zc"]["elapsed_us"]==885);
+  assert(d["zc_bursts"]==1 && d["zc"]["short_count"]==4 && d["zc"]["interval_us"]==910);
+  assert(d["zc"]["power"]==95 && d["zc"]["elapsed_us"]==910);
   page.clear();assert(a.encode(first,1,2,n)==Saved && !deserializeJson(d,page));
   assert(d["stop_ms"]==5925 && d["zc"]["reason"]=="extra");
   a.setGoal(NAN,0,0,1.5f);
   a.stopped.capture(9698,14.01f,13.751f,15.5f,Phase::Trip{});
   a.finish(18.5f,"pressure",false,13);
   fs.saved.clear();assert(save()==Saved && !deserializeJson(d,fs.saved));
-  assert(!d.containsKey("high_ms") && !d.containsKey("zc") && d["stop_ms"]==9698 && d["stop_weight_g"]==15.5);
+  assert(!d.containsKey("high_ms") && !d.containsKey("zc") && !d.containsKey("zc_bursts"));
+  assert(d["stop_ms"]==9698 && d["stop_weight_g"]==15.5);
   assert(fabs(d["stop_raw_bar"].as<float>()-14.01f)<.001f && d["final_g"]==18.5);
   assert(fabs(d["stop_avg_bar"].as<float>()-13.751f)<.001f);
   a.setGoal(NAN,0,0,0);
@@ -126,10 +128,13 @@ int main(){
   a.setGoal(14,2,28,1.5f);
   a.stopped.observe(9698,14.01f,13.751f);
   assert(!a.stopped.captured);
-  a.stopped.capture(25000,12,12,26.5f,Phase::Trip{});
+  Phase::Trip clean;
+  clean.filteredBursts=2;
+  a.stopped.capture(25000,12,12,26.5f,clean);
   a.finish(28,"weight",false,14);
   fs.saved.clear();assert(save()==Saved && !deserializeJson(d,fs.saved));
   assert(d["stop"]=="weight" && d["stop_ms"]==25000 && d["high_ms"]==9698);
+  assert(d["zc_bursts"]==2 && !d.containsKey("zc"));
   assert(fabs(d["high_avg_bar"].as<float>()-13.751f)<.001f);
   puts("History OK: 2700 samples, partial capture, fault injection, RAM recovery, retry and ID collision");
 }
