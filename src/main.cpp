@@ -15,12 +15,13 @@ AsyncWebServer server(80);
 AsyncWebSocket live("/ws");
 Adafruit_ADS1115 adc;
 #include "dimmer.h"
-#include "plans.h"
+#include "plan_store.h"
 #include "scale.h"
 float grams = NAN;
 using Request = AsyncWebServerRequest;
 Controller pump;
 Plans plans;
+Preheat preheat;
 uint32_t token;
 float pressure = NAN, raw = NAN;
 SemaphoreHandle_t mutex;
@@ -69,7 +70,7 @@ bool saveSettings(float offset, const String& key) {
 
 String shotPath(uint32_t id) { return "/s" + String(id) + ".json"; }
 
-void scanShots(AsyncResponseStream* out) {
+void scanShots(AsyncResponseStream* out, bool summary = false) {
   File root = SPIFFS.open("/");
   bool first = true;
   for (File f = root.openNextFile(); f; f = root.openNextFile()) {
@@ -80,7 +81,20 @@ void scanShots(AsyncResponseStream* out) {
     if (id > lastId) lastId = id;
     if (out) {
       if (!first) out->print(',');
-      out->print(id);
+      if (summary) {
+        char prefix[65] = {};
+        f.read(reinterpret_cast<uint8_t*>(prefix), sizeof prefix - 1);
+        const history::Summary info(prefix);
+        out->print('[');
+        out->print(id);
+        out->print(',');
+        if (info.started) out->print(info.started);
+        else out->print("null");
+        out->print(',');
+        if (info.timed) out->print(info.duration);
+        else out->print("null");
+        out->print(']');
+      } else out->print(id);
       first = false;
     }
   }
@@ -121,42 +135,13 @@ void loadStorage() {
 }
 
 void loadPlans() {
-  plans.defaults();
-  if (!mounted) return;
-  if (!SPIFFS.exists("/plans4.json") && SPIFFS.exists("/plans4.bak"))
-    SPIFFS.rename("/plans4.bak", "/plans4.json");
-  // Keep v3 plans untouched: older firmware cannot interpret compensated targets.
-  const char* path = SPIFFS.exists("/plans4.json") ? "/plans4.json" :
-                     SPIFFS.exists("/plans.json") ? "/plans.json" : "/plans.bak";
-  if (!SPIFFS.exists(path)) return;
-  DynamicJsonDocument doc(Plans::JsonCapacity);
-  File f = SPIFFS.open(path, "r");
-  if (!f || deserializeJson(doc, f) || !plans.read(doc.as<JsonVariantConst>())) {
-    plans.kp = 8;
-    plans.ki = 3;
-    plans.drip = 1.5f;
+  planError = !mounted || !planStore::load(SPIFFS, plans);
+  if (planError) {
+    // Never expose uncorrected targets if the calibration could not be read.
     plans.defaults();
-    planError = true;
+    plans.needsCalibration = true;
+    plans.bindRecipes();
   }
-}
-bool savePlans(const Plans& next) {
-  DynamicJsonDocument doc(Plans::JsonCapacity);
-  next.write(doc);
-  if (doc.overflowed()) return false;
-  File f = SPIFFS.open("/plans4.tmp", "w");
-  if (!f || serializeJson(doc, f) != measureJson(doc)) return false;
-  f.close();
-  f = SPIFFS.open("/plans4.tmp", "r");
-  if (!f || f.size() != measureJson(doc)) return false;
-  f.close();
-  SPIFFS.remove("/plans4.bak");
-  if (SPIFFS.exists("/plans4.json") && !SPIFFS.rename("/plans4.json", "/plans4.bak")) return false;
-  if (!SPIFFS.rename("/plans4.tmp", "/plans4.json")) {
-    SPIFFS.rename("/plans4.bak", "/plans4.json");
-    return false;
-  }
-  SPIFFS.remove("/plans4.bak");
-  return true;
 }
 
 // All calls under mutex. No writes during pump control. Old /current.tmp
@@ -203,7 +188,8 @@ void record(uint32_t now){
   if(!pump.running() && (end || logbook.used==limit)) flushShot();
 }
 void halt(const char* why, uint32_t now) {
-  dimmer::off();
+  const auto trip = dimmer::off();  // Clear DIM before doing anything with telemetry.
+  if (shot.active) logbook.stopped.capture(now - shot.start, raw, pressure, grams, trip);
   scale::active(false);
   pump.stop(why, now);
   stoppedAt = now;
@@ -238,6 +224,8 @@ float readSensor() {
   return v >= .25f && v <= 4.75f ? v : NAN;
 }
 #include "maintenance.h"
+#include "notes.h"
+static_assert(sizeof(logbook.grind) == notes::GrindBytes + 1, "grind capacity");
 StartState startState(uint32_t now, int freq) {
   if (updating() || home::changing) return StartState::Busy;
   return checkStart(logbook.held(),pump.running(),shot.active,filter.count,
@@ -289,6 +277,7 @@ void process(float volts) {
                  : !isfinite(grams) ? "wait"
                                     : "ok";
     if (pump.running()) {
+      if (shot.active) logbook.stopped.observe(now - shot.start, raw, pressure);
       if (gap)
         halt("stale", now);
       else {
@@ -297,6 +286,8 @@ void process(float volts) {
           halt(pump.reason, now);
         else if (!dimmer::set(pump.output))
           halt("sync", now);
+        else if (isfinite(pump.puckTarget))
+          logbook.observeTarget(pump.target);
       }
     }
     record(now);
@@ -330,10 +321,15 @@ void process(float volts) {
     msg["token"] = token;
     msg["rev"] = plans.rev;
     // UI only. Send the active profile/phase to every viewer.
-    msg["profileId"] = plans.indexOf(pump.profile);
+    const bool heating = pump.profile == &preheat.profile;
+    msg["profileId"] = heating ? Preheat::Id : plans.indexOf(pump.profile);
+    if (heating) msg["seconds"] = preheat.profile.steps[0].duration / 1000;
+    if (shot.active && logbook.grind[0]) msg["grind"] = logbook.grind;
     msg["phaseId"] = pump.profile ? pump.index : -1;
     msg["stage"] = pump.profile ? pump.profile->steps[pump.index].name : pump.running() ? "手動" : "";
     if (pump.profile) {
+      if (pump.goalGrams > 0) msg["goalGrams"] = pump.goalGrams;
+      if (shot.active && logbook.ratio > 0) msg["dose"] = logbook.dose;
       const auto& step = pump.profile->steps[pump.index];
       msg["pressureMode"] = modeName(step.mode);
       if (step.pressure) msg["target"] = pump.target;
@@ -344,7 +340,7 @@ void process(float volts) {
     }
   }
   if (live.count() && live.availableForWriteAll()) {
-    char buf[1280];
+    char buf[1408];
     size_t n = serializeJson(msg, buf, sizeof buf);
     if (n < sizeof buf) live.textAll(buf, n);
   }
@@ -397,11 +393,26 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
              d["index"].is<int>() && d["power"].is<int>()) {
     int i = d["index"], power = d["power"];
     const auto* selected = plans.byId(i);
+    if (i == Preheat::Id) {
+      if (!preheat.prepare(d.as<JsonVariantConst>())) return;
+      selected = &preheat.profile;
+    }
+    const char* grind = "";
+    if (d.containsKey("grind")) {
+      const JsonString setting = d["grind"].as<JsonString>();
+      if (!notes::validText(setting.c_str(), setting.size(), notes::GrindBytes)) return;
+      if (i != Preheat::Id && (!selected || !selected->measurement())) grind = setting.c_str();
+    }
+    // Only a label for the history. All control deadlines still use millis().
+    const uint32_t epoch = d["started_at"].is<uint32_t>() ? d["started_at"].as<uint32_t>() : 0;
     if ((!selected && i != -1) || power < 0 || power > 100 || (!selected && !power)) return;
+    float dose = NAN;
     if (selected) {
       const auto& p = *selected;
       if (!plans.startAllowed(p, d.as<JsonVariantConst>())) return;
-      float goal = p.steps[p.count - 1].weight;
+      if (p.ratio() > 0) dose = d["dose"].as<float>();
+      const float goal = p.goalFor(dose);
+      if (!isfinite(goal)) return;
       auto reading = scale::get();
       float w = reading.weight(millis());
       if ((p.measurement() || goal > 0) && (reading.error || !isfinite(w) || fabsf(w) > .3f ||
@@ -413,12 +424,14 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.correction = plans.drip;
     pump.kp = plans.kp;
     pump.ki = plans.ki;
-    pump.hydraulics = plans.modelFor(selected);
-    pump.begin(id, now, selected, power, pressure, plans.trialFor(selected));
+    pump.hydraulics = plans.hydraulics;
+    pump.begin(id, now, selected, power, pressure, plans.trialFor(selected), dose);
     if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
+    if (i == Preheat::Id) return;  // No coffee shot or drip recording for a rinse.
     logbook.calibration = pump.profile && pump.profile->calibration;
     logbook.corrected = pump.profile && pump.profile->corrected();
+    logbook.setGoal(dose, selected ? selected->ratio() : 0, pump.goalGrams, pump.correction, epoch, grind);
     shot.begin(now);
     logbook.used = 0;
     strcpy(logbook.name, selected ? selected->name : "手動");
@@ -427,6 +440,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
 }
 void routes() {
   homeRoutes();
+  notesRoutes();
   server.on("/ota",HTTP_POST,otaDone,nullptr,otaBody);
   live.setFilter(local);
   live.onEvent(onSocket);
@@ -477,13 +491,13 @@ void routes() {
     if (!mounted || updating() || pump.running() || shot.active) return r->send(409);
     static Plans next;
     next = plans;
-    // An old editor would silently strip mode and calibration on a save.
+    // Leave a failed import untouched for retry on the next boot.
+    if (planError) return r->send(503);
     if ((doc["op"] == "save" || doc["op"] == "hydraulics") && doc["v"] != 4)
       return r->send(409);
     if (!next.change(doc.as<JsonVariantConst>())) return r->send(422);
-    if (!savePlans(next)) return r->send(500);
+    if (!planStore::save(SPIFFS, next)) return r->send(500);
     plans = next;
-    planError = false;
     token = esp_random();
     r->send(204);
   });
@@ -577,13 +591,12 @@ void routes() {
   server.on("/shots", HTTP_GET, [](Request* r) {
     if (!authorized(r)) return r->send(403);
     if (!mounted) return r->send(503);
+    Lock lock;
+    if (pump.running() || shot.active || updating()) return r->send(409);
     auto out = r->beginResponseStream("application/json");
     out->addHeader("Cache-Control", "no-store");
     out->print('[');
-    {
-      Lock lock;
-      scanShots(out);
-    }
+    scanShots(out, r->hasParam("summary") && r->getParam("summary")->value() == "1");
     out->print(']');
     r->send(out);
   });
@@ -598,6 +611,7 @@ void routes() {
     if (r->method() == HTTP_DELETE) {
       Lock lock;
       if (!home::origin(r) || updating() || pump.running() || shot.active) return r->send(409);
+      if (!eraseNotes(id)) return r->send(500);
       return r->send(SPIFFS.remove(path) ? 204 : 500);
     }
     r->send(SPIFFS, path, "application/json");

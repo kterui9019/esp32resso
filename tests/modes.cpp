@@ -3,8 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
-// Synthetic calibration, with exactly representable boundaries for the
-// fixed (8 + 5) and dynamic (4 + 6.5) worst-case target checks.
+// Synthetic calibration, with exactly representable pressure boundaries.
 static Plans settings() {
   Plans p{};
   p.defaults();
@@ -31,12 +30,13 @@ static Plans settings() {
 static void profiles() {
   Plans p = settings();
   DynamicJsonDocument d(4096);
-  assert(!deserializeJson(d, R"({"rev":3,"op":"save","i":4,"p":{"name":"mix","steps":[
-    {"name":"fixed","mode":"fixed","bar":true,"ramp":false,"ms":500,"value":8,"until":0},
-    {"name":"dynamic","mode":"dynamic","bar":true,"ramp":true,"ms":500,"value":4,"until":0}
+  assert(!deserializeJson(d, R"({"rev":3,"v":4,"recipeVersion":3,"op":"save","i":4,"p":{"name":"brew","steps":[
+    {"name":"pre","mode":"dynamic","bar":true,"ramp":false,"ms":500,"value":3,"until":0},
+    {"name":"brew","mode":"dynamic","bar":true,"ramp":true,"ms":500,"value":9}
   ]}})"));
   assert(p.change(d.as<JsonVariantConst>()));
   assert(p.items[4].corrected() && p.allowed(p.items[4]));
+  assert(!p.items[4].steps[0].extended && p.items[4].steps[1].extended);
   d["rev"] = 4;
   JsonArray steps = d["p"]["steps"];
   auto rejected = [&]() {
@@ -44,42 +44,56 @@ static void profiles() {
     assert(!next.change(d.as<JsonVariantConst>()));
     assert(p.rev == 4 && p.allowed(p.items[4]));
   };
-  steps[0]["value"] = 8.01;
+  steps[0]["value"] = 9.01;
   rejected();
-  steps[0]["value"] = 8;
-  steps[1]["value"] = 4.01;
+  steps[0]["value"] = 3;
+  steps[1]["until"] = 4;
   rejected();
-  steps[1]["value"] = 4;
+  steps[1]["until"] = 0;
   steps[1]["bar"] = false;
   rejected();
   steps[1]["bar"] = true;
+  for (auto basis : {"fixed", "sensor", "trial"}) {
+    steps[1]["mode"] = basis;
+    rejected();
+  }
   steps[1]["mode"] = nullptr;
+  rejected();
+  steps[1].remove("mode");
   rejected();
   steps[1]["mode"] = "dynamic";
   d["p"]["calibration"] = true;
   rejected();
 
-  // Clearing the model must not allow existing profiles to run uncorrected.
+  // Clearing all models locks out pressure recipes, including after reboot.
   assert(!deserializeJson(d, R"({"rev":4,"op":"hydraulics","hydraulics":{}})"));
   assert(p.change(d.as<JsonVariantConst>()));
-  assert(!p.allowed(p.items[4]));
-  assert(p.allowed(p.items[0]));
+  assert(!p.allowed(p.items[4]) && !p.allowed(p.items[0]));
+  assert(p.allowed(*p.byId(8)) && p.allowed(*p.byId(10)));
   Controller c;
   c.hydraulics = p.hydraulics;
   c.begin(1, 0, &p.items[4], 0, 0);
   assert(!c.running() && !c.output && !strcmp(c.reason, "model"));
+  DynamicJsonDocument doc(Plans::JsonCapacity);
+  p.write(doc);
+  Plans next{};
+  assert(next.read(doc.as<JsonVariantConst>()) && next.needsCalibration);
+  assert(next.count == 5 && !next.allowed(next.items[4]));
+  // Output-only steps do not need a pressure model.
+  assert(!deserializeJson(d, R"({"rev":5,"v":4,"recipeVersion":3,"op":"save","i":5,"p":{"name":"power","steps":[
+    {"name":"power","bar":false,"ramp":false,"ms":500,"value":50}]}})"));
+  assert(next.change(d.as<JsonVariantConst>()) && next.allowed(next.items[5]));
+  assert(!deserializeJson(d, R"({"rev":6,"op":"hydraulics","hydraulics":{"fixed":5}})"));
+  assert(next.change(d.as<JsonVariantConst>()) && next.allowed(next.items[4]));
+  assert(next.items[4].steps[0].mode == Basis::Fixed && !next.items[4].steps[1].extended);
+  assert(!next.items[5].corrected() && next.allowed(next.items[5]));
 
-  // v3 profiles have neither a model nor a per-stage mode. Reusing a
-  // previously calibrated Plans must not retain either of them.
-  assert(!deserializeJson(d, R"({"rev":7,"kp":8,"ki":3,"profiles":[{"name":"v3","steps":[
-    {"name":"brew","bar":true,"ramp":false,"ms":500,"value":9,"until":0}
-  ]}]})"));
-  p = settings();
-  p.items[0].calibration = true;
-  p.items[0].steps[0].mode = Basis::Dynamic;
-  assert(p.read(d.as<JsonVariantConst>()));
-  assert(!p.items[0].calibration && !p.items[0].corrected() && !p.hydraulics.fixedValid() &&
-         !p.hydraulics.dynamicValid() && p.allowed(p.items[0]));
+  // Uncalibrated upgrades reset the list, never reusing a previous model.
+  assert(!deserializeJson(d, R"({"rev":7,"kp":8,"ki":3,"profiles":[{"name":"v3","steps":[]}]})"));
+  assert(!next.read(d.as<JsonVariantConst>()));
+  assert(next.readPrevious(d.as<JsonVariantConst>()) && next.count==4 && next.rev==8);
+  assert(!next.needsCalibration && !next.items[0].corrected() && !next.hydraulics.fixedValid() &&
+         !next.hydraulics.dynamicValid() && next.allowed(next.items[0]));
 }
 
 static void ramps() {
@@ -116,8 +130,74 @@ static void ramps() {
   assert(c.running() && c.index == 1 && isfinite(c.from) && isfinite(c.target));
 }
 
+static void descending() {
+  Plans p = settings();
+  // Synthetic trial with 6.25 bar of calibrated headroom.
+  p.trial.hydraulics = p.hydraulics;
+  p.trial.hydraulics.pLoad = 12.75f;
+  assert(p.trial.valid());
+  p.bindRecipes();
+  auto& recipe = p.items[2];
+  assert(recipe.steps[0].extended && recipe.steps[1].extended && p.allowed(recipe));
+  Controller c;
+  c.hydraulics = p.hydraulics;
+  c.begin(1, 0, &recipe, 0, 0, p.trialFor(&recipe), 14);
+  for (unsigned t = 50; t < 30000; t += 50) {
+    c.heartbeat = t;
+    c.update(t, 12, 12, true, 0);
+    assert(c.running() && c.output >= 0 && c.output <= 100);
+    const float goal = t <= 12000 ? 9.f : 9.f - (t - 12000) / 6000.f;
+    assert(fabsf(c.puckTarget - goal) < 1e-5f);
+    assert(fabsf(c.target - (goal + c.drop)) < 1e-5f);
+    if (t == 12000) assert(c.from == 9 && c.target > 13);
+  }
+  c.update(30000, 12, 12, true, 0);
+  assert(!c.running() && !strcmp(c.reason, "threshold"));
+  // Do not inherit the extended flag, a percentage, or an instantaneous step.
+  recipe.steps[2] = recipe.steps[1];
+  recipe.steps[1].ratio = 0;
+  recipe.count = 3;
+  p.bindRecipes();
+  assert(recipe.steps[1].extended && !recipe.steps[2].extended);
+  recipe.steps[1].ramp = false;
+  p.bindRecipes();
+  assert(!recipe.steps[1].extended);
+  recipe.steps[1].ramp = true;
+  recipe.steps[0].pressure = false;
+  recipe.steps[0].target = 100;
+  p.bindRecipes();
+  assert(!recipe.steps[1].extended);
+  recipe = Plans::preset(2);
+  p.trial = Plans::Trial{};
+  p.hydraulics.pLoad = 13;
+  p.bindRecipes();
+  assert(recipe.steps[1].mode == Basis::Dynamic && recipe.steps[1].extended);
+  p.hydraulics = Hydraulics{};
+  p.hydraulics.fixed = 5;
+  p.bindRecipes();
+  assert(recipe.steps[1].mode == Basis::Fixed && !recipe.steps[1].extended);
+  c.hydraulics = p.hydraulics;
+  c.begin(1, 0, &recipe, 0, 0, nullptr, 14);
+  for (unsigned t = 50; t <= 21000; t += 50) {
+    c.heartbeat = t;
+    c.update(t, 13, 13, true, 0);
+    assert(c.running());
+    if (t == 12000) assert(c.from == 9 && c.target == 14);
+    if (t == 21000) assert(c.target == 12.5f && c.puckTarget == 7.5f);
+  }
+  c.update(21050, 12, 12, true, 26.5f);
+  assert(!c.running() && !strcmp(c.reason, "weight"));
+  p.hydraulics.fixed = 7;
+  p.bindRecipes();
+  assert(p.allowed(recipe) && !recipe.steps[0].extended && !recipe.steps[1].extended);
+  p.hydraulics.fixed = 7.1f;
+  p.bindRecipes();
+  assert(!p.allowed(recipe) && p.allowed(*p.byId(8)) && p.allowed(*p.byId(10)));
+}
+
 int main() {
   profiles();
   ramps();
-  puts("Mixed modes, transitions, calibration changes and legacy loading OK");
+  descending();
+  puts("Global recipe basis, transitions, calibration lockout and reset OK");
 }

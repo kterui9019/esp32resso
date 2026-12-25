@@ -39,7 +39,9 @@ function previewCompensation(h,samples) {
         !Number.isInteger(u) || u < 0 || u > 100) return []
     // Missing samples break the filter state. Never bridge the gap or invent
     // pressure during the post-stop tail, even if residual pressure is high.
-    if (!Number.isFinite(p) || p < 0 || p >= 14 || (last !== null && ms-last >= 150)) {
+    // ADC input <= 4.75 V, zero >= 0.38 V, 4 bar/V. A 14 bar
+    // observation is possible in a normal shot, even at nonzero output.
+    if (!Number.isFinite(p) || p < 0 || p > 17.48 || (last !== null && ms-last >= 150)) {
       if (u > 0) return []
       filtered = 0
     } else if (last !== null) {

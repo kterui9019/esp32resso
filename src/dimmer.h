@@ -53,11 +53,13 @@ bool init() {
       timer_start(TIMER_GROUP_0, TIMER_0) == ESP_OK;
   return initialized;
 }
-void off() {
+Phase::Trip off() {
   portENTER_CRITICAL(&mux);
-  phase.off();
   GPIO.out_w1tc = mask;
+  phase.offAt((uint32_t)esp_timer_get_time());
+  const auto trip = phase.trip;
   portEXIT_CRITICAL(&mux);
+  return trip;
 }
 struct Status {
   uint32_t raw, ignored, faults, losses, lastSkip;

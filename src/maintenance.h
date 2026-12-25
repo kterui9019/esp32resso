@@ -118,11 +118,12 @@ bool updateRequest(Request* r) {
   return r->contentType()=="application/octet-stream" && r->header("X-Espresso-Update")=="1" &&
          local(r);
 }
+// OTA never arms the pump. Check sensor health, not the brew start threshold.
 bool idleForUpdate(uint32_t now) {
   dimmer::Status z;
   return !maintenanceBusy() && dimmer::initialized && !dimmer::hz(&z) &&
          quiet.ready(now,z.raw) && filter.count==5 && now-lastMs<150 &&
-         isfinite(raw) && isfinite(pressure) && raw<StartPressureLimitBar && pressure<StartPressureLimitBar;
+         isfinite(raw) && isfinite(pressure);
 }
 bool uploadSafe() {
   dimmer::Status z;
@@ -131,7 +132,7 @@ bool uploadSafe() {
   const auto now=millis();
   return !pump.running() && !shot.active && !logbook.held() && !dimmer::hz(&z) &&
          z.raw==uploadEdges && !firmware.expired(now) && now-lastMs<1500 &&
-         isfinite(raw) && isfinite(pressure) && raw<StartPressureLimitBar && pressure<StartPressureLimitBar;
+         isfinite(raw) && isfinite(pressure);
 }
 void cancelUpload() {
   firmware.abort();

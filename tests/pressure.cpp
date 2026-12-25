@@ -27,10 +27,11 @@ int main() {
   assert(check(0,0)==S::Ready && check(.499f,.499f)==S::Ready);
   assert(check(.50f,.49f)==S::Ready && check(.49f,.5f)==S::Ready);
   assert(check(.70f,.70f)==S::Ready && check(.88f,.88f)==S::Ready);
-  float below = std::nextafter(1.f,0.f);
+  float below = std::nextafter(2.f,0.f);
   assert(check(below,below)==S::Ready);
-  assert(check(1.f,.7f)==S::Pressure && check(.7f,1.f)==S::Pressure);
-  assert(check(1.f,1.f)==S::Pressure && check(1.11f,1.11f)==S::Pressure);
+  assert(check(2.f,.7f)==S::Pressure && check(.7f,2.f)==S::Pressure);
+  assert(check(1.f,1.f)==S::Ready && check(1.99f,1.99f)==S::Ready);
+  assert(check(2.f,2.f)==S::Pressure && check(2.11f,2.11f)==S::Pressure);
   assert(checkStart(false,false,false,5,15,.7f,.7f,0)==S::Sync);
   assert(checkStart(false,false,true,5,15,.7f,.7f,50)==S::Busy);
   assert(checkStart(false,false,false,5,100,.7f,.7f,50)==S::Samples);
@@ -43,7 +44,7 @@ int main() {
   assert(checkStart(false,false,false,5,100,0,0,50)==S::Samples);
   assert(checkStart(false,false,false,5,99,0,0,60)==S::Ready);
   p.reset();
-  for(int i=0;i<5;i++)p.sample(.85f,.5f);
+  for(int i=0;i<5;i++)p.sample(1.2f,.5f);
   assert(check(0,p.sample(.5f,.5f))==S::Pressure);
   for(int i=0;i<4;i++)p.sample(.5f,.5f);
   assert(check(0,p.sample(.5f,.5f))==S::Ready);

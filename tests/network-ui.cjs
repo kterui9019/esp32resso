@@ -127,12 +127,16 @@ const fs=require('node:fs'),path=require('node:path')
     assert(await page.isHidden('#form'))
     assert(await page.isHidden('#showCode'))
 
-    for(const [k,v,normal] of [['hz',50,0],['otaQuiet',false,true],['instant',1,0],['p',null,0],['held',3,0],['rec',true,false],['updating',true,false]]){
+    for(const [k,v,normal] of [['hz',50,0],['otaQuiet',false,true],['p',null,0],['held',3,0],['rec',true,false],['updating',true,false]]){
       await update({[k]:v})
       await page.waitForSelector('#updateFile:disabled')
       await update({[k]:normal})
       await page.waitForSelector('#updateFile:enabled')
     }
+    // Residual pressure can block brew without blocking an idle OTA.
+    await update({p:2.5,instant:2.7,ready:false,startState:'pressure'})
+    await page.waitForFunction(()=>frame.instant===2.7)
+    assert(await page.isEnabled('#updateFile'))
     const image=Buffer.alloc(512)
     image.write('ECP3220J-DOT-OTA')
     image.writeUInt32LE(image.length-52,16)

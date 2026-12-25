@@ -12,8 +12,7 @@ struct Hydraulics {
 
   bool fixedValid() const { return fixed >= 0.1f && fixed <= 10; }
 
-  // Decimal targets can round one float above the measured cap when the
-  // offset is added. The controller clamps the actual command to pLoad.
+  // Allow one rounding step when classifying the calibrated range.
   bool withinLoad(float upstream) const {
     return isfinite(upstream) && upstream <= nextafterf(pLoad, INFINITY);
   }

@@ -22,7 +22,7 @@ struct Pressure {
 
 // Use full precision in the controller, independent of the rounded LCD/web display.
 // Pre-start software limit only. Calibration and run-time cutoffs are independent.
-constexpr float StartPressureLimitBar = 1.0f;
+constexpr float StartPressureLimitBar = 2.0f;
 enum class StartState { Ready, History, Busy, Sensor, Samples, Pressure, Sync };
 inline const char* startLabel(StartState state) {
   switch(state) {

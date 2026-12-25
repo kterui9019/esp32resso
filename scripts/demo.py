@@ -20,8 +20,6 @@ def generate():
         ("let screen='brew',preview=false", "let screen='brew',preview=true"),
         ("const networkEnabled=true", "const networkEnabled=false"),
         ("const mode=index??+$('mode').value", "const mode=index??(!cfg?0:+$('mode').value)"),
-        ("$('download').href=url;", "$('download').href=URL.createObjectURL(new Blob([JSON.stringify(data)],"
-         "{type:'application/json'}));"),
         ("\nconnect()\n", """
 $('network').hidden=true
 $('zero').onclick=()=>alert('デモではゼロ点校正を行いません。')

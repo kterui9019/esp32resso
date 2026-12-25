@@ -21,7 +21,7 @@ static Plans configured() {
   assert(!deserializeJson(d, saveTrial));
   auto reject = [&]() {
     assert(!p.change(d.as<JsonVariantConst>()));
-    assert(p.rev == 1 && !p.byId(9) && p.hydraulics.fixed == 4);
+    assert(p.rev == 1 && !p.trial.valid() && p.hydraulics.fixed == 4);
     assert(!deserializeJson(d, saveTrial));
   };
   d.remove("trialAck"); reject();
@@ -39,13 +39,14 @@ static Plans configured() {
   d["trial"]["hydraulics"]["pLoad"] = 8; reject();
   assert(p.change(d.as<JsonVariantConst>()) && p.rev == 2);
   assert(!p.change(d.as<JsonVariantConst>())); // stale revision
-  const Profile* pre = p.byId(9);
-  assert(pre && pre->count == 3 && p.indexOf(pre) == 9 && p.allowed(*pre));
-  assert(p.count == 4 && p.byId(8)->calibration);
-  assert(p.modelFor(pre).dynamicValid() && p.modelFor(pre).fixed == 0);
-  assert(p.modelFor(nullptr).fixed == 4 && !p.modelFor(p.byId(0)).dynamicValid());
-  Profile copied = *pre;
-  assert(!p.allowed(copied) && p.indexOf(&copied) == -1);
+  assert(!p.byId(9) && p.count == 4 && p.byId(8)->calibration);
+  assert(p.trial.valid() && p.trial.hydraulics.fixed == 0);
+  assert(p.hydraulics.fixed == 4 && !p.hydraulics.dynamicValid());
+  for (int i=0; i<p.count; ++i) {
+    const Profile& plan = p.items[i];
+    assert(p.allowed(plan) && p.trialFor(&plan)==&p.trial.hydraulics);
+    for (int k=0; k<plan.count; ++k) assert(plan.steps[k].mode==Basis::Trial);
+  }
   return p;
 }
 
@@ -58,28 +59,29 @@ static void persistence() {
   std::string out;
   serializeJson(doc, out);
   assert(!deserializeJson(doc, out) && loaded.read(doc.as<JsonVariantConst>()));
-  assert(loaded.byId(9) && loaded.trial.loadSource == 3 && loaded.trial.source == 1);
+  assert(loaded.trial.valid() && loaded.trial.loadSource == 3 && loaded.trial.source == 1);
   assert(loaded.trial.hydraulics.pLoad == 10.5 && loaded.hydraulics.fixed == 4);
   doc["trial"]["hydraulics"]["qLoad"] = "bad";
   assert(loaded.read(doc.as<JsonVariantConst>()));
-  assert(!loaded.byId(9) && loaded.hydraulics.fixed == 4 && loaded.count == 4);
+  assert(!loaded.trial.valid() && loaded.hydraulics.fixed == 4 && loaded.count == 4);
+  assert(loaded.items[0].steps[0].mode == Basis::Fixed);
   doc.remove("trial");
-  assert(p.read(doc.as<JsonVariantConst>()) && !p.byId(9));
+  assert(p.read(doc.as<JsonVariantConst>()) && !p.trial.valid());
 
   // A single completed calibration may supply both free-flow points.
   DynamicJsonDocument d(4096);
   assert(!deserializeJson(d, saveTrial));
   d["rev"] = p.rev;
   d["trial"]["source"] = 2;
-  assert(p.change(d.as<JsonVariantConst>()) && p.byId(9));
+  assert(p.change(d.as<JsonVariantConst>()) && p.trial.valid());
   assert(!deserializeJson(d, R"({"op":"hydraulics","hydraulics":{"fixed":5}})"));
   d["rev"] = p.rev;
-  assert(p.change(d.as<JsonVariantConst>()) && p.byId(9) && p.hydraulics.fixed == 5);
+  assert(p.change(d.as<JsonVariantConst>()) && p.trial.valid() && p.hydraulics.fixed == 5);
   d["op"] = "clearTrial";
   d["rev"] = p.rev;
-  assert(!p.change(d.as<JsonVariantConst>()) && p.byId(9));
+  assert(!p.change(d.as<JsonVariantConst>()) && p.trial.valid());
   d["v"] = 4;
-  assert(p.change(d.as<JsonVariantConst>()) && !p.byId(9));
+  assert(p.change(d.as<JsonVariantConst>()) && !p.trial.valid());
   assert(p.hydraulics.fixed == 5 && p.count == 4);
   doc.clear();
   p.writeResponse(doc);
@@ -92,7 +94,7 @@ static void importedSources() {
   DynamicJsonDocument d(4096), doc(Plans::JsonCapacity);
   for (const char* key : {"source","maxSource","loadSource"}) {
     assert(!deserializeJson(d,saveTrial));
-    auto rejected = [&]() { assert(!p.change(d.as<JsonVariantConst>()) && p.rev == 1 && !p.byId(9)); };
+    auto rejected = [&]() { assert(!p.change(d.as<JsonVariantConst>()) && p.rev == 1 && !p.trial.valid()); };
     d["trial"].remove(key); rejected();
     d["trial"][key] = 0; rejected();
     d["trial"][key] = -1; rejected();
@@ -105,13 +107,13 @@ static void importedSources() {
     d["rev"]=p.rev;
     const char* keys[] = {"source", "maxSource", "loadSource"};
     for (int i=0; i<3; ++i) if (mask & (1<<i)) d["trial"][keys[i]]="json";
-    assert(p.change(d.as<JsonVariantConst>()) && p.byId(9));
+    assert(p.change(d.as<JsonVariantConst>()) && p.trial.valid());
     doc.clear();
     p.write(doc);
     std::string out;
     serializeJson(doc,out);
     Plans loaded{};
-    assert(!deserializeJson(doc,out) && loaded.read(doc.as<JsonVariantConst>()) && loaded.byId(9));
+    assert(!deserializeJson(doc,out) && loaded.read(doc.as<JsonVariantConst>()) && loaded.trial.valid());
     doc.clear();
     loaded.writeResponse(doc);
     for (int i=0; i<3; ++i) {
@@ -127,120 +129,118 @@ static void importedSources() {
   assert(!p.change(d.as<JsonVariantConst>()) && p.trial.loadSource==0);
 }
 
+static void upgrade() {
+  Plans p = configured();
+  DynamicJsonDocument doc(Plans::JsonCapacity);
+  p.writeResponse(doc);
+  doc.remove("recipeVersion");
+  doc.remove("needsCalibration");
+  doc["kp"]=6.5; doc["ki"]=1.25; doc["drip"]=2; doc["rev"]=41;
+  doc["trial"]["source"]="json";
+  doc["profiles"].as<JsonArray>().clear();
+  auto old=doc["profiles"].as<JsonArray>().createNestedObject();
+  old["name"]="My old recipe";
+  old.createNestedArray("steps").createNestedObject()["value"]=13;
+  Plans upgraded{};
+  assert(!upgraded.read(doc.as<JsonVariantConst>()));
+  assert(upgraded.readPrevious(doc.as<JsonVariantConst>()));
+  assert(upgraded.count==4 && upgraded.rev==42 && upgraded.kp==6.5f && upgraded.ki==1.25f && upgraded.drip==2);
+  assert(upgraded.trial.valid() && upgraded.trial.source==0 && upgraded.trial.maxSource==2 &&
+         upgraded.trial.loadSource==3 && upgraded.hydraulics.fixed==4);
+  auto pre=upgraded.byId(1);
+  assert(!strcmp(pre->name,"プリインフュージョン") && pre->count==2);
+  assert(pre->steps[0].target==3 && pre->steps[0].duration==8000 && pre->steps[0].mode==Basis::Trial);
+  assert(pre->steps[1].target==9 && pre->steps[1].mode==Basis::Trial && pre->steps[1].extended);
+  assert(upgraded.byId(3)->steps[1].weight==36);
+  assert(!upgraded.byId(8)->corrected() && !upgraded.byId(9) && !upgraded.byId(10)->corrected());
+  // Edit after migration. Further boots load the edit and never seed the list again.
+  DynamicJsonDocument d(4096);
+  assert(!deserializeJson(d, R"({"v":4,"recipeVersion":3,"op":"save","i":1,"rev":42,"p":{
+    "name":"Keep me","steps":[{"name":"pre","bar":true,"mode":"trial","value":2.5,"ms":6000,"ramp":false}]
+  }})"));
+  assert(upgraded.change(d.as<JsonVariantConst>()));
+  doc.clear();
+  upgraded.write(doc);
+  assert(doc["recipeVersion"]==3 && !doc["profiles"][1]["steps"][0].containsKey("mode"));
+  std::string out;
+  serializeJson(doc,out);
+  Plans reloaded{};
+  assert(!deserializeJson(doc,out) && !reloaded.readPrevious(doc.as<JsonVariantConst>()));
+  assert(reloaded.read(doc.as<JsonVariantConst>()) && reloaded.rev==43 && reloaded.count==4);
+  assert(!strcmp(reloaded.items[1].name,"Keep me") && reloaded.items[1].steps[0].target==2.5f);
+  assert(reloaded.items[1].steps[0].mode==Basis::Trial && reloaded.trial.valid());
+  doc["profiles"].as<JsonArray>().clear();
+  assert(reloaded.read(doc.as<JsonVariantConst>()) && reloaded.count==0);
+}
+
 static void sharedTrial() {
   Plans p = configured();
   DynamicJsonDocument d(4096);
   assert(!deserializeJson(d, R"({"rev":2,"v":4,"op":"save","i":4,"p":{"name":"custom","steps":[
     {"name":"pre","mode":"trial","bar":true,"value":4,"ms":1000,"until":0,"ramp":true},
-    {"name":"brew","bar":true,"value":9,"ms":30000,"until":0,"weight":35,"ramp":false}
+    {"name":"pause","bar":false,"value":0,"ms":500,"ramp":false},
+    {"name":"brew","mode":"trial","bar":true,"value":9,"ms":30000,"until":0,"weight":35,"ramp":false}
   ]}})"));
   auto save = [&]() { return p.change(d.as<JsonVariantConst>()); };
   assert(!save());
-  d["trialModes"]=true;
+  d["recipeVersion"]=3;
   JsonObject step=d["p"]["steps"][0];
-  step["value"]=4.1;
-  assert(!save());
-  step["value"]=4;
   step["bar"]=false;
   assert(!save());
   step["bar"]=true;
+  step["mode"]="sensor";
+  assert(!save());
+  step["mode"]="trial";
+  step["extended"]=1; assert(!save());
+  step["extended"]="true"; assert(!save());
+  step["extended"]=true; // Recompute even if the browser supplied an obsolete flag.
+  step["value"]=9.1; assert(!save());
+  step["value"]=4;
+  d["p"]["steps"][1]["extended"]=true; assert(!save());
+  d["p"]["steps"][1]["extended"]=false;
   assert(save() && p.count==5 && p.rev==3);
   auto custom=p.byId(4);
   assert(custom && custom->corrected() && custom->usesTrial());
+  assert(!custom->steps[0].extended && custom->steps[2].extended);
+  assert(!custom->steps[1].pressure && custom->steps[1].mode==Basis::Sensor);
   assert(p.allowed(*custom) && p.trialFor(custom)==&p.trial.hydraulics);
-  assert(!p.trialFor(p.byId(0)) && !p.trialFor(nullptr));
-  d["rev"]=p.rev;
-  step["mode"]="sensor";
-  d.remove("trialModes");
-  assert(!save() && custom->usesTrial()); // old editor cannot strip trial mode
-  d["v"]=3;
-  d["trialAck"]=true;
-  auto canStart=[&]() { return p.startAllowed(*custom,d.as<JsonVariantConst>()); };
-  assert(!canStart());
-  d["v"]=4;
-  d["trialAck"]=1;
-  assert(!canStart());
-  d["trialAck"]=true;
-  assert(canStart());
+  assert(!p.trialFor(p.byId(8)) && !p.trialFor(nullptr));
 
   DynamicJsonDocument doc(Plans::JsonCapacity);
   p.writeResponse(doc);
-  assert(doc["trialModes"]==true && doc["profiles"][4]["steps"][0]["mode"]=="trial");
+  assert(doc["recipeVersion"]==3 && !doc.containsKey("trialModes") && !doc.containsKey("trialProfile"));
+  assert(doc["profiles"][4]["steps"][0]["mode"]=="trial" && doc["profiles"][4]["steps"][2]["extended"]==true);
   assert(!doc["profiles"][4].containsKey("hydraulics"));
   doc.clear();
   p.write(doc);
+  assert(!doc["profiles"][4]["steps"][0].containsKey("mode"));
+  assert(!doc["profiles"][4]["steps"][2].containsKey("extended"));
   std::string out;
   serializeJson(doc,out);
   Plans loaded{};
   assert(!deserializeJson(doc,out) && loaded.read(doc.as<JsonVariantConst>()));
   assert(loaded.count==5 && loaded.allowed(loaded.items[4]) && loaded.items[4].usesTrial());
+  assert(loaded.items[4].steps[2].extended);
   doc["trial"]["hydraulics"]["qLoad"]=0;
+  doc["hydraulics"]["fixed"]=0;
   assert(loaded.read(doc.as<JsonVariantConst>()) && loaded.count==5);
-  assert(!loaded.allowed(loaded.items[4]) && loaded.allowed(loaded.items[0]));
+  assert(!loaded.allowed(loaded.items[4]) && !loaded.allowed(loaded.items[0]));
 
-  // Replacing or deleting the global fit affects every reference. Do not
-  // run with a different calibration or delete the recipe while unavailable.
+  // A changed calibration updates every pressure target's range.
   assert(!deserializeJson(d,saveTrial));
   d["rev"]=p.rev;
   d["trial"]["hydraulics"]["pLoad"]=10;
-  assert(save() && p.byId(9) && !canStart());
+  assert(save() && custom->steps[0].extended && p.allowed(*custom));
   d["rev"]=p.rev;
   d["trial"]["hydraulics"]["pLoad"]=11;
-  assert(save() && canStart() && p.trialFor(custom)->pLoad==11);
+  assert(save() && !custom->steps[0].extended && p.trialFor(custom)->pLoad==11);
   p.hydraulics=p.trial.hydraulics;
   d["rev"]=p.rev;
   d["op"]="clearTrial";
-  assert(save() && !p.byId(9) && p.byId(4)==custom && !canStart());
-  assert(!p.allowed(*custom) && p.allowed(p.items[0]));
-  d["op"]="save";
-  d["rev"]=p.rev;
-  d["i"]=5;
-  d["trialModes"]=true;
-  Plans::writeProfile(d.createNestedObject("p"),*custom);
-  assert(!save());
-}
-
-static void extendedTrial() {
-  Plans p = configured();
-  DynamicJsonDocument d(4096);
-  assert(!deserializeJson(d, R"({"v":4,"rev":2,"op":"save","i":4,"trialModes":true,
-    "p":{"name":"extended","steps":[
-      {"name":"brew","mode":"trial","bar":true,"value":9,"ms":30000,"until":0,"ramp":false}
-    ]}})"));
-  auto save = [&]() { return p.change(d.as<JsonVariantConst>()); };
-  JsonObject s = d["p"]["steps"][0];
-  assert(!save());  // no opt-in
-  s["extended"] = false; assert(!save());
-  s["extended"] = 1; assert(!save());
-  s["extended"] = "true"; assert(!save());
-  s["extended"] = true;
-  s["mode"] = "sensor"; assert(!save());
-  s["bar"] = false; assert(!save());
-  s["mode"] = "trial"; assert(!save());
-  s["bar"] = true;
-  s["value"] = 9.1; assert(!save());
-  s["value"] = 9;
-  assert(save() && p.byId(4)->steps[0].extended);
-  DynamicJsonDocument doc(Plans::JsonCapacity);
-  p.write(doc);
-  assert(doc["profiles"][4]["steps"][0]["extended"] == true);
-  assert(!doc["profiles"][0]["steps"][0].containsKey("extended"));
-  std::string out;
-  serializeJson(doc, out);
-  Plans loaded{};
-  assert(!deserializeJson(doc, out) && loaded.read(doc.as<JsonVariantConst>()));
-  const Profile* profile = loaded.byId(4);
-  assert(profile && profile->steps[0].extended && profile->steps[0].target == 9);
-  auto canStart = [&]() { return loaded.startAllowed(*profile, d.as<JsonVariantConst>()); };
-  assert(!canStart());
-  d["trialAck"] = true;
-  assert(canStart());
-  loaded.trial = {};
-  assert(!canStart());
-  // Reusing the slot for an older recipe must clear the previous flag.
-  doc["profiles"][4]["steps"][0].remove("extended");
-  assert(loaded.read(doc.as<JsonVariantConst>()));
-  assert(!profile->steps[0].extended && !canStart());
+  assert(save() && !p.trial.valid() && p.byId(4)==custom && p.allowed(*custom));
+  assert(custom->steps[0].mode==Basis::Dynamic && custom->steps[2].mode==Basis::Dynamic);
+  assert(!custom->steps[1].pressure && custom->steps[1].mode==Basis::Sensor);
+  assert(!p.trialFor(custom));
 }
 
 static void fullPlans() {
@@ -253,7 +253,7 @@ static void fullPlans() {
     snprintf(v.name, sizeof v.name, "%064d", i);
     for (int k = 0; k < MaxStages; ++k) {
       auto& s = v.steps[k];
-      s = Stage{"brew", true, false, 9, 1000, 0, 0, Basis::Dynamic, true};
+      s = Stage{"brew", true, false, 9, 1000, 0, 0, Basis::Trial, true, k == MaxStages - 1 ? 1.75f : 0.f};
       snprintf(s.name, sizeof s.name, "%048d", i * MaxStages + k);
     }
   }
@@ -263,58 +263,60 @@ static void fullPlans() {
   std::string out;
   serializeJson(d, out);
   assert(!deserializeJson(d, out) && loaded.read(d.as<JsonVariantConst>()));
-  assert(loaded.count == MaxProfiles && loaded.byId(7) && loaded.byId(8) && loaded.byId(9));
+  assert(loaded.count == MaxProfiles && loaded.byId(7) && loaded.byId(8) && !loaded.byId(9) && loaded.byId(10));
   assert(loaded.byId(7)->steps[7].extended && loaded.allowed(*loaded.byId(7)));
+  assert(loaded.byId(7)->ratio() == 1.75f);
   d.clear();
   loaded.writeResponse(d);
   assert(!d.overflowed() && d["profiles"].size() == MaxProfiles);
-  assert(d["trialProfile"]["steps"][0]["mode"] == "dynamic");
-  assert(d["trialProfile"]["steps"][2]["weight"] == 35);
+  assert(!d.containsKey("trialProfile") && d["profiles"][7]["steps"][7]["mode"]=="trial");
   assert(d["trial"]["source"] == 1 && d["calibrationProfile"]["calibration"] == true);
 }
 
 static void startsAndStops() {
   Plans p = configured();
-  const Profile* pre = p.byId(9);
+  const Profile* pre = p.byId(3);
   StaticJsonDocument<512> d;
   auto allowed = [&](const Profile* v) { return p.startAllowed(*v, d.as<JsonVariantConst>()); };
   d["v"] = 4;
-  assert(!allowed(pre) && allowed(p.byId(0)) && !allowed(p.byId(8)));
+  assert(!allowed(pre) && !allowed(p.byId(0)) && !allowed(p.byId(8)));
   d["calAck"] = true;
   assert(allowed(p.byId(8)) && !allowed(pre));
-  d["trialAck"] = "true";
-  assert(!allowed(pre));
-  d["trialAck"] = true;
+  // Consent belongs to saveTrial. A recipe needs no extra acknowledgement,
+  // while measurements still require their own preflight check.
+  d.remove("calAck");
+  d["recipeVersion"] = 3;
+  assert(allowed(pre) && !allowed(p.byId(8)) && !allowed(p.byId(10)));
   d["v"] = 3;
   assert(!allowed(pre));
   d["v"] = 4;
-  assert(allowed(pre));
+  assert(allowed(pre) && !allowed(p.byId(1)));
+  d["dose"] = 18;
+  assert(allowed(p.byId(1)));
   Controller c;
-  c.hydraulics = p.modelFor(pre);
-  c.begin(1, 0, pre, 0, 0);
+  c.hydraulics = p.hydraulics;
+  c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
   assert(c.needsScale);
-  for (unsigned t = 50; t <= 13000; t += 50) {
+  for (unsigned t = 50; t <= 8000; t += 50) {
     c.heartbeat = t;
     c.update(t, 6, 6, true, 0);
     assert(c.running());
     if (t < 8000) {
-      assert(c.puckTarget == 2 && c.target >= 6.5 && c.target <= 8.5);
-    } else if (t < 13000) {
-      assert(c.output == 0 && isnan(c.puckTarget));
+      assert(c.puckTarget == 3 && c.target >= 7.5 && c.target <= 9.5);
     } else {
-      assert(c.target == 9 && isnan(c.puckTarget) && c.output > 0);
+      assert(c.puckTarget == 9 && c.target > 13 && c.target == 9+c.drop && c.output > 0);
     }
   }
-  c.update(13050, 9, 9, true, 33.5f);
+  c.update(8050, 9, 9, true, 34.5f);
   assert(!c.running() && c.output == 0 && !strcmp(c.reason, "weight"));
-  c.begin(1, 0, pre, 0, 0);
+  c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
   c.update(50, 6, 6, true, NAN);
   assert(!c.running() && !strcmp(c.reason, "scale"));
-  c.begin(1, 0, pre, 0, 0);
+  c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
   c.update(50, 14, 6, true, 0);
-  assert(!c.running() && !strcmp(c.reason, "pressure"));
-  c.begin(1, 0, pre, 0, 0);
-  for (unsigned t = 50; t <= 43000; t += 50) {
+  assert(c.running() && c.target==3+c.drop && c.output<=100);
+  c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
+  for (unsigned t = 50; t <= 48000; t += 50) {
     c.heartbeat = t;
     c.update(t, 6, 6, true, 0);
   }
@@ -324,9 +326,9 @@ static void startsAndStops() {
 int main() {
   persistence();
   importedSources();
+  upgrade();
   sharedTrial();
-  extendedTrial();
   fullPlans();
   startsAndStops();
-  puts("Provisional model, built-in recipe, acknowledgements and stop guards OK");
+  puts("Global calibration, one-time recipe reset, calibration consent and stop guards OK");
 }
