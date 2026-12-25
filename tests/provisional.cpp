@@ -304,7 +304,7 @@ static void startsAndStops() {
     if (t < 8000) {
       assert(c.puckTarget == 3 && c.target >= 7.5 && c.target <= 9.5);
     } else {
-      assert(c.puckTarget == 9 && c.target == 13 && c.output > 0);
+      assert(c.puckTarget == 9 && c.target > 13 && c.target == 9+c.drop && c.output > 0);
     }
   }
   c.update(8050, 9, 9, true, 34.5f);
@@ -314,7 +314,7 @@ static void startsAndStops() {
   assert(!c.running() && !strcmp(c.reason, "scale"));
   c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
   c.update(50, 14, 6, true, 0);
-  assert(c.running() && c.target<=13 && c.output<=100);
+  assert(c.running() && c.target==3+c.drop && c.output<=100);
   c.begin(1, 0, pre, 0, 0, p.trialFor(pre));
   for (unsigned t = 50; t <= 48000; t += 50) {
     c.heartbeat = t;

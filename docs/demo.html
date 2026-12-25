@@ -393,7 +393,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
   function bindRecipes(){
     const mode=globalMode(),h=modelFor(mode)
     if(mode!=='sensor')plans.needsCalibration=true
-    const limit=mode==='fixed'?13-h.fixed:h.pLoad?h.pLoad-h.pMax:Infinity
+    const limit=mode!=='fixed'&&h.pLoad?h.pLoad-h.pMax:Infinity
     for(const plan of profiles)for(const [i,step] of plan.steps.entries()){
       if(!step.bar)continue
       if(mode==='sensor')delete step.mode
@@ -440,6 +440,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
       const basis=s.mode===undefined?'sensor':s.mode
       if(basis!==(s.bar?mode:'sensor'))return false
       if(basis==='sensor')return !s.extended
+      if(s.value+(basis==='fixed'?h.fixed:h.pMax)>16+1e-6)return false
       if(basis==='fixed')return h.fixed>=.1&&h.fixed<=10
       return !!previewHydraulics(h)
     })
@@ -463,7 +464,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
   const now=()=>Math.round(performance.now())
   let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
   let targetMass={}
-  let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false
+  let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false,maxUpstreamTarget=0
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
     if(estimates)row.push(goal,puck,flow)
@@ -525,8 +526,8 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
     if(!h||!Number.isFinite(value)||(!extended&&dynamic&&value+h.pMax>h.pLoad))return null
     const flow=dynamic?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
     const drop=dynamic?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
-    if(!Number.isFinite(drop)||drop<=0||(!extended&&value+drop>13))return null
-    return {drop,flow,puckTarget:value,target:Math.min(13,value+drop)}
+    if(!Number.isFinite(drop)||drop<=0)return null
+    return {drop,flow,puckTarget:value,target:value+drop}
   }
   window.WebSocket=class {
     constructor(){
@@ -551,7 +552,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
                 else if(!corrected(s))from=Math.max(0,p)
                 else{
                   const h=modelFor(s.mode)
-                  const cap=s.extended?9:s.mode==='fixed'?13-h.fixed:h.pLoad-h.pMax
+                  const cap=Math.min(9,s.mode==='fixed'?16-h.fixed:(s.extended?16:h.pLoad)-h.pMax)
                   const same=plan.steps[phaseId-1].mode===s.mode&&previousGoal!=null
                   from=Math.min(cap,same?previousGoal:Math.max(0,p-estimate(s,0,0).drop))
                 }
@@ -565,6 +566,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
               const model=estimate(s,v,ms)
               if(!model)return halt('model')
               ;({target,puckTarget,drop,flow}=model)
+              if(start!==null)maxUpstreamTarget=Math.max(maxUpstreamTarget,target)
             }
             power=Math.min(100,Math.max(0,Math.round(s.bar?target*8.25+Math.sin(t*.031)*2:v)))
           }else{stage='手動';power=manual}
@@ -589,6 +591,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
               shots[++saved]=plan?.calibration&&code==='done'?example(plan.name,valve,true):
                 plan?.loadTest&&code==='done'?example(plan.name,load,false,plan.steps[0].ms):
                 {samples,count:samples.length,final_g:g,stop:code,name:plan?.name||'手動',partial:false,calibration:!!plan?.calibration,estimates,demo:true,
+                  ...(maxUpstreamTarget?{max_upstream_target_bar:maxUpstreamTarget}:{}),
                   ...(targetMass.goalGrams?{target_g:targetMass.goalGrams,stop_g:targetMass.stopGrams}:{}),
                   ...(targetMass.ratio?{dose_g:targetMass.dose,ratio:targetMass.ratio}:{})}
               stopAt=null
@@ -620,7 +623,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
         if(!target||((measuring||target.goalGrams)&&Math.abs(g)>.3))return
         targetMass=target
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
-        elapsed=phaseStart=phaseId=from=previousPower=0
+        elapsed=phaseStart=phaseId=from=previousPower=maxUpstreamTarget=0
         previousGoal=null
         estimates=!!plan?.steps.some(corrected)
         record(0,p,0,g)
@@ -1682,10 +1685,9 @@ const capText=h=>barLimit(h.pLoad-h.pMax)
 function pressureRange(mode){
   const h=mode==='trial'?sharedModel():cfg?.hydraulics
   if(mode==='sensor')return {mode,max:9}
-  if(mode==='fixed')return h?.fixed?{mode,limit:13-h.fixed,max:9,minDrop:h.fixed}:null
+  if(mode==='fixed')return h?.fixed?{mode,limit:9,max:9,maxDrop:h.fixed}:null
   if(!h?.pLoad)return null
-  const minDrop=h.p1-h.q1*(h.p2-h.p1)/(h.q2-h.q1)
-  return {mode,limit:h.pLoad-h.pMax,max:9,minDrop,model:h}
+  return {mode,limit:h.pLoad-h.pMax,max:9,maxDrop:h.pMax,model:h}
 }
 function recipePressure(){
   return pressureRange('trial')||pressureRange('dynamic')||pressureRange('fixed')||
@@ -1695,27 +1697,24 @@ const outside=(value,r)=>r&&value>r.limit+1e-6
 function stepIssue(steps){
   for(const s of steps||[]){
     if(!puckStage(s))continue
-    if(!pressureRange(s.mode))return '圧力が未校正です。設定で校正を保存してください'
+    const r=pressureRange(s.mode)
+    if(!r)return '圧力が未校正です。設定で校正を保存してください'
     if(!(s.value>=.1&&s.value<=9))return '圧力は 0.1 bar 以上、上限 9 bar です'
+    // Adjacent pressure steps use one calibration, so both ramp endpoints are checked.
+    if(s.value+r.maxDrop>16+1e-6)return '補正後の目標がセンサーの測定範囲（16 bar）を超えます。設定圧を下げてください'
   }
   return ''
 }
 function rangeNote(s){
   if(!s?.extended)return ''
   const r=pressureRange(s.mode)
-  if(!outside(s.value,r))return ''
-  const advisory=r.model?barLimit(r.limit)+' bar 超は参考値です。':''
-  if(r.model&&s.value+r.model.pMax<=13)return advisory
-  return advisory+(s.value+r.minDrop>13?'上流目標の上限 13 bar では '+s.value+' bar に届かない見込みです。':'上流目標の上限は 13 bar です。')
+  return r?.model&&outside(s.value,r)?barLimit(r.limit)+' bar 超は参考値です。':''
 }
 function pressureStatus(p,f,run){
   if(!run)return p?.steps.map(rangeNote).find(Boolean)||''
   if(f.puckTarget==null)return ''
   const below=f.puck!=null&&f.puck<f.puckTarget
-  const limited=f.drop!=null&&f.target!=null&&f.puckTarget+f.drop>f.target+.001
-  const reason=limited?'上流目標の上限 '+num(f.target,1)+' bar':
-    f.power===100&&below?'出力上限 100%':''
-  if(reason)return reason+(below?' · パック圧未達':f.puck==null?' · 推定待ち':'')
+  if(f.power===100&&below)return '出力上限 100% · パック圧未達'
   const stage=p?.steps[f.phaseId]
   return stage?.extended&&outside(f.puckTarget,pressureRange(stage.mode))?'校正範囲を超えた推定値です':''
 }
@@ -1757,7 +1756,7 @@ function loadModel(){
   $('trialState').textContent=shared?'共通の暫定校正 · 校正範囲の目安 '+capText(shared)+' bar　'+trialLabel(cfg.trial):''
   const {model}=recipePressure()
   $('capHelp').hidden=!model
-  $('capReason').textContent=model?'負荷時の上流圧 '+num(model.pLoad)+' bar から空流しの最大損失 '+num(model.pMax)+' bar を引くと、校正範囲の目安は '+capText(model)+' bar です。これを超えても目標を設定できます。上流目標は13 bar、出力は100%までです。':''
+  $('capReason').textContent=model?'負荷時の上流圧 '+num(model.pLoad)+' bar から空流しの最大損失 '+num(model.pMax)+' bar を引くと、校正範囲の目安は '+capText(model)+' bar です。指定した圧力に弁の推定損失を足して制御します。出力は100%までです。':''
   $('hydroState').textContent=[h.fixed?'固定 '+num(h.fixed)+' bar':'',h.pLoad?'動的利用可':h.pMax?'空流し済み':'',cfg.trial?'暫定あり':''].filter(Boolean).join(' · ')||'未校正'
   for(const k of ['fixed',...calKeys])$(k).value=h[k]||''
   clearFit()

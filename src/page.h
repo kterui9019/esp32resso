@@ -1415,10 +1415,9 @@ const capText=h=>barLimit(h.pLoad-h.pMax)
 function pressureRange(mode){
   const h=mode==='trial'?sharedModel():cfg?.hydraulics
   if(mode==='sensor')return {mode,max:9}
-  if(mode==='fixed')return h?.fixed?{mode,limit:13-h.fixed,max:9,minDrop:h.fixed}:null
+  if(mode==='fixed')return h?.fixed?{mode,limit:9,max:9,maxDrop:h.fixed}:null
   if(!h?.pLoad)return null
-  const minDrop=h.p1-h.q1*(h.p2-h.p1)/(h.q2-h.q1)
-  return {mode,limit:h.pLoad-h.pMax,max:9,minDrop,model:h}
+  return {mode,limit:h.pLoad-h.pMax,max:9,maxDrop:h.pMax,model:h}
 }
 function recipePressure(){
   return pressureRange('trial')||pressureRange('dynamic')||pressureRange('fixed')||
@@ -1428,27 +1427,24 @@ const outside=(value,r)=>r&&value>r.limit+1e-6
 function stepIssue(steps){
   for(const s of steps||[]){
     if(!puckStage(s))continue
-    if(!pressureRange(s.mode))return '圧力が未校正です。設定で校正を保存してください'
+    const r=pressureRange(s.mode)
+    if(!r)return '圧力が未校正です。設定で校正を保存してください'
     if(!(s.value>=.1&&s.value<=9))return '圧力は 0.1 bar 以上、上限 9 bar です'
+    // Adjacent pressure steps use one calibration, so both ramp endpoints are checked.
+    if(s.value+r.maxDrop>16+1e-6)return '補正後の目標がセンサーの測定範囲（16 bar）を超えます。設定圧を下げてください'
   }
   return ''
 }
 function rangeNote(s){
   if(!s?.extended)return ''
   const r=pressureRange(s.mode)
-  if(!outside(s.value,r))return ''
-  const advisory=r.model?barLimit(r.limit)+' bar 超は参考値です。':''
-  if(r.model&&s.value+r.model.pMax<=13)return advisory
-  return advisory+(s.value+r.minDrop>13?'上流目標の上限 13 bar では '+s.value+' bar に届かない見込みです。':'上流目標の上限は 13 bar です。')
+  return r?.model&&outside(s.value,r)?barLimit(r.limit)+' bar 超は参考値です。':''
 }
 function pressureStatus(p,f,run){
   if(!run)return p?.steps.map(rangeNote).find(Boolean)||''
   if(f.puckTarget==null)return ''
   const below=f.puck!=null&&f.puck<f.puckTarget
-  const limited=f.drop!=null&&f.target!=null&&f.puckTarget+f.drop>f.target+.001
-  const reason=limited?'上流目標の上限 '+num(f.target,1)+' bar':
-    f.power===100&&below?'出力上限 100%':''
-  if(reason)return reason+(below?' · パック圧未達':f.puck==null?' · 推定待ち':'')
+  if(f.power===100&&below)return '出力上限 100% · パック圧未達'
   const stage=p?.steps[f.phaseId]
   return stage?.extended&&outside(f.puckTarget,pressureRange(stage.mode))?'校正範囲を超えた推定値です':''
 }
@@ -1490,7 +1486,7 @@ function loadModel(){
   $('trialState').textContent=shared?'共通の暫定校正 · 校正範囲の目安 '+capText(shared)+' bar　'+trialLabel(cfg.trial):''
   const {model}=recipePressure()
   $('capHelp').hidden=!model
-  $('capReason').textContent=model?'負荷時の上流圧 '+num(model.pLoad)+' bar から空流しの最大損失 '+num(model.pMax)+' bar を引くと、校正範囲の目安は '+capText(model)+' bar です。これを超えても目標を設定できます。上流目標は13 bar、出力は100%までです。':''
+  $('capReason').textContent=model?'負荷時の上流圧 '+num(model.pLoad)+' bar から空流しの最大損失 '+num(model.pMax)+' bar を引くと、校正範囲の目安は '+capText(model)+' bar です。指定した圧力に弁の推定損失を足して制御します。出力は100%までです。':''
   $('hydroState').textContent=[h.fixed?'固定 '+num(h.fixed)+' bar':'',h.pLoad?'動的利用可':h.pMax?'空流し済み':'',cfg.trial?'暫定あり':''].filter(Boolean).join(' · ')||'未校正'
   for(const k of ['fixed',...calKeys])$(k).value=h[k]||''
   clearFit()

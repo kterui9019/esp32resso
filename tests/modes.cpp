@@ -3,8 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
-// Synthetic calibration, with exactly representable boundaries for the
-// fixed (8 + 5) and dynamic (4 + 6.5) worst-case target checks.
+// Synthetic calibration, with exactly representable pressure boundaries.
 static Plans settings() {
   Plans p{};
   p.defaults();
@@ -86,7 +85,7 @@ static void profiles() {
   assert(next.change(d.as<JsonVariantConst>()) && next.allowed(next.items[5]));
   assert(!deserializeJson(d, R"({"rev":6,"op":"hydraulics","hydraulics":{"fixed":5}})"));
   assert(next.change(d.as<JsonVariantConst>()) && next.allowed(next.items[4]));
-  assert(next.items[4].steps[0].mode == Basis::Fixed && next.items[4].steps[1].extended);
+  assert(next.items[4].steps[0].mode == Basis::Fixed && !next.items[4].steps[1].extended);
   assert(!next.items[5].corrected() && next.allowed(next.items[5]));
 
   // Uncalibrated upgrades reset the list, never reusing a previous model.
@@ -146,10 +145,11 @@ static void descending() {
   for (unsigned t = 50; t < 30000; t += 50) {
     c.heartbeat = t;
     c.update(t, 12, 12, true, 0);
-    assert(c.running() && c.target <= 13 && c.output >= 0 && c.output <= 100);
+    assert(c.running() && c.output >= 0 && c.output <= 100);
     const float goal = t <= 12000 ? 9.f : 9.f - (t - 12000) / 6000.f;
     assert(fabsf(c.puckTarget - goal) < 1e-5f);
-    if (t == 12000) assert(c.from == 9 && c.target == 13);
+    assert(fabsf(c.target - (goal + c.drop)) < 1e-5f);
+    if (t == 12000) assert(c.from == 9 && c.target > 13);
   }
   c.update(30000, 12, 12, true, 0);
   assert(!c.running() && !strcmp(c.reason, "threshold"));
@@ -175,10 +175,24 @@ static void descending() {
   p.hydraulics = Hydraulics{};
   p.hydraulics.fixed = 5;
   p.bindRecipes();
-  assert(recipe.steps[1].mode == Basis::Fixed && recipe.steps[1].extended);
-  p.hydraulics.fixed = 4;
+  assert(recipe.steps[1].mode == Basis::Fixed && !recipe.steps[1].extended);
+  c.hydraulics = p.hydraulics;
+  c.begin(1, 0, &recipe, 0, 0, nullptr, 14);
+  for (unsigned t = 50; t <= 21000; t += 50) {
+    c.heartbeat = t;
+    c.update(t, 13, 13, true, 0);
+    assert(c.running());
+    if (t == 12000) assert(c.from == 9 && c.target == 14);
+    if (t == 21000) assert(c.target == 12.5f && c.puckTarget == 7.5f);
+  }
+  c.update(21050, 12, 12, true, 26.5f);
+  assert(!c.running() && !strcmp(c.reason, "weight"));
+  p.hydraulics.fixed = 7;
   p.bindRecipes();
-  assert(!recipe.steps[0].extended && !recipe.steps[1].extended);
+  assert(p.allowed(recipe) && !recipe.steps[0].extended && !recipe.steps[1].extended);
+  p.hydraulics.fixed = 7.1f;
+  p.bindRecipes();
+  assert(!p.allowed(recipe) && p.allowed(*p.byId(8)) && p.allowed(*p.byId(10)));
 }
 
 int main() {

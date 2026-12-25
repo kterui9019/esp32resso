@@ -44,7 +44,8 @@ static void extendedPressure() {
     c.update(t, bar, bar, true, 0);
     assert(c.running() && c.output >= 0 && c.output <= 100);
     if (t < 500) {
-      assert(c.target == 13 && c.puckTarget == 9 && c.puckTarget + c.drop > c.target);
+      assert(c.target > 13 && c.puckTarget == 9);
+      near(c.target, 9 + c.drop);
       if (t == 50) assert(c.output == 100 && isnan(c.puck));
       else assert(c.puck < 9);
     } else {
@@ -57,17 +58,22 @@ static void extendedPressure() {
   for (bool instant : {true, false}) {
     c.begin(1, 0, &p, 0, 0, &h);
     c.update(50, instant ? 14 : 12, instant ? 12 : 14, true, 0);
-    assert(c.running() && c.target<=13 && c.output<=100);
+    assert(c.running() && c.target>13 && c.output<=100);
+    near(c.target, 9 + c.drop);
   }
   c.begin(1, 0, &p, 0, 0, &h);
   c.trialFlow = NAN;
   c.update(50, 0, 0, true, 0);
   assert(!c.running() && c.output == 0 && !strcmp(c.reason, "model"));
 
-  // A smaller offset allows a 9 bar request to be tracked without clipping.
+  // Dynamic correction tracks both sides of 13 bar without a discontinuity.
   p.count = 1;
   brew.mode = Basis::Dynamic;
   c.hydraulics = h;
+  c.begin(1, 0, &p, 0, 0);
+  c.update(50, 13, 13, true);
+  assert(c.running() && c.target > 13 && c.output > 0);
+  near(c.target, 9 + c.drop);
   c.hydraulics.p1 = 3;
   c.hydraulics.p2 = 4;
   c.hydraulics.pMax = 4;
@@ -76,6 +82,7 @@ static void extendedPressure() {
   assert(c.running() && c.puckTarget == 9 && c.target < 13);
   near(c.target, 9 + c.drop);
   brew.mode = Basis::Fixed;
+  brew.extended = false;
   c.hydraulics.fixed = 3;
   c.begin(1, 0, &p, 0, 0);
   c.update(50, 0, 0, true);
@@ -84,7 +91,26 @@ static void extendedPressure() {
   c.hydraulics.fixed = 5;
   c.begin(1, 0, &p, 0, 0);
   c.update(50, 0, 0, true);
-  assert(c.running() && c.target == 13 && c.puckTarget == 9);
+  assert(c.running() && c.target == 14 && c.puckTarget == 9 && c.output == 100);
+  c.update(100, 13, 13, true);
+  assert(c.running() && c.output > 0 && c.puck == 8);
+  c.update(150, 14, 14, true);
+  assert(c.running() && c.puck == 9 && c.target == 14);
+  c.update(200, 15, 15, true);
+  assert(c.running() && c.output == 0);
+  // Requests beyond the sensor span fail before arming, never mid-shot.
+  brew.target = 9.1f;
+  assert(!p.allowed(c.hydraulics));
+  brew.target = 9;
+  brew.mode = Basis::Trial;
+  brew.extended = true;
+  Hydraulics large = h;
+  large.pMax = 7;
+  assert(p.allowed({}, &large));
+  large.pMax = 7.1f;
+  assert(large.dynamicValid() && !p.allowed({}, &large));
+  c.begin(1, 0, &p, 0, 0, &large);
+  assert(!c.running() && !c.output);
 }
 
 static void sharedCalibration() {

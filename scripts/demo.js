@@ -26,7 +26,7 @@
   function bindRecipes(){
     const mode=globalMode(),h=modelFor(mode)
     if(mode!=='sensor')plans.needsCalibration=true
-    const limit=mode==='fixed'?13-h.fixed:h.pLoad?h.pLoad-h.pMax:Infinity
+    const limit=mode!=='fixed'&&h.pLoad?h.pLoad-h.pMax:Infinity
     for(const plan of profiles)for(const [i,step] of plan.steps.entries()){
       if(!step.bar)continue
       if(mode==='sensor')delete step.mode
@@ -73,6 +73,7 @@
       const basis=s.mode===undefined?'sensor':s.mode
       if(basis!==(s.bar?mode:'sensor'))return false
       if(basis==='sensor')return !s.extended
+      if(s.value+(basis==='fixed'?h.fixed:h.pMax)>16+1e-6)return false
       if(basis==='fixed')return h.fixed>=.1&&h.fixed<=10
       return !!previewHydraulics(h)
     })
@@ -96,7 +97,7 @@
   const now=()=>Math.round(performance.now())
   let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
   let targetMass={}
-  let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false
+  let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false,maxUpstreamTarget=0
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
     if(estimates)row.push(goal,puck,flow)
@@ -158,8 +159,8 @@
     if(!h||!Number.isFinite(value)||(!extended&&dynamic&&value+h.pMax>h.pLoad))return null
     const flow=dynamic?Math.max(.1,1+value*.16+.2*Math.sin(ms/1300)):null
     const drop=dynamic?Math.min(h.pMax,h.p1+(flow-h.q1)*(h.p2-h.p1)/(h.q2-h.q1)):h.fixed
-    if(!Number.isFinite(drop)||drop<=0||(!extended&&value+drop>13))return null
-    return {drop,flow,puckTarget:value,target:Math.min(13,value+drop)}
+    if(!Number.isFinite(drop)||drop<=0)return null
+    return {drop,flow,puckTarget:value,target:value+drop}
   }
   window.WebSocket=class {
     constructor(){
@@ -184,7 +185,7 @@
                 else if(!corrected(s))from=Math.max(0,p)
                 else{
                   const h=modelFor(s.mode)
-                  const cap=s.extended?9:s.mode==='fixed'?13-h.fixed:h.pLoad-h.pMax
+                  const cap=Math.min(9,s.mode==='fixed'?16-h.fixed:(s.extended?16:h.pLoad)-h.pMax)
                   const same=plan.steps[phaseId-1].mode===s.mode&&previousGoal!=null
                   from=Math.min(cap,same?previousGoal:Math.max(0,p-estimate(s,0,0).drop))
                 }
@@ -198,6 +199,7 @@
               const model=estimate(s,v,ms)
               if(!model)return halt('model')
               ;({target,puckTarget,drop,flow}=model)
+              if(start!==null)maxUpstreamTarget=Math.max(maxUpstreamTarget,target)
             }
             power=Math.min(100,Math.max(0,Math.round(s.bar?target*8.25+Math.sin(t*.031)*2:v)))
           }else{stage='手動';power=manual}
@@ -222,6 +224,7 @@
               shots[++saved]=plan?.calibration&&code==='done'?example(plan.name,valve,true):
                 plan?.loadTest&&code==='done'?example(plan.name,load,false,plan.steps[0].ms):
                 {samples,count:samples.length,final_g:g,stop:code,name:plan?.name||'手動',partial:false,calibration:!!plan?.calibration,estimates,demo:true,
+                  ...(maxUpstreamTarget?{max_upstream_target_bar:maxUpstreamTarget}:{}),
                   ...(targetMass.goalGrams?{target_g:targetMass.goalGrams,stop_g:targetMass.stopGrams}:{}),
                   ...(targetMass.ratio?{dose_g:targetMass.dose,ratio:targetMass.ratio}:{})}
               stopAt=null
@@ -253,7 +256,7 @@
         if(!target||((measuring||target.goalGrams)&&Math.abs(g)>.3))return
         targetMass=target
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
-        elapsed=phaseStart=phaseId=from=previousPower=0
+        elapsed=phaseStart=phaseId=from=previousPower=maxUpstreamTarget=0
         previousGoal=null
         estimates=!!plan?.steps.some(corrected)
         record(0,p,0,g)

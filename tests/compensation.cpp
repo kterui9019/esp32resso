@@ -50,7 +50,10 @@ int main(){
   c.update(200,14,14,true);
   assert(c.running() && !c.output);
   a.steps[0].target=8.1;
-  assert(!p.allowed(a));
+  assert(p.allowed(a));
+  c.begin(1,0,&a,0,0);
+  c.update(50,13,13,true);
+  assert(c.running() && fabsf(c.target-13.1f)<.0001f && c.output>0);
   a.steps[0].mode=Basis::Dynamic;
   a.steps[0].target=5;
   assert(!p.allowed(a)); // maximum target must fit measured load

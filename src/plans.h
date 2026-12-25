@@ -68,8 +68,7 @@ struct Plans {
       // Use the two setpoints, never a prior step's flag or power percentage.
       const float peak = s.pressure && s.ramp && j && p.steps[j-1].pressure
           ? fmaxf(p.steps[j-1].target, s.target) : s.target;
-      s.extended = s.pressure && (dynamic ? !model.withinLoad(peak + model.pMax)
-                                         : mode == Basis::Fixed && peak + model.fixed > 13);
+      s.extended = s.pressure && dynamic && !model.withinLoad(peak + model.pMax);
     }
   }
   void bindRecipes() {

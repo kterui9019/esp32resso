@@ -13,6 +13,9 @@ inline bool flowCorrected(Basis m) { return m == Basis::Dynamic || m == Basis::T
 
 constexpr int MaxStages = 8, MaxProfiles = 8;
 constexpr float MaxExtendedPuck = 9.f;
+// The installed 0–1.6 MPa transducer must be able to observe the request.
+// Check compatibility before arming, independently of the pump command.
+constexpr float SensorSpanBar = 16.f;
 struct Stage {
   char name[49];
   bool pressure, ramp;
@@ -67,17 +70,18 @@ struct Profile {
       const Stage& s=steps[i];
       if(s.ratio && (measurement() || i != count-1 || s.weight || s.until || !validRatio(s.ratio))) return false;
       if(s.weight && (i != count-1 || !(s.weight >= 1 && s.weight <= 500))) return false;
-      if(s.extended && (s.mode==Basis::Sensor || s.target>MaxExtendedPuck)) return false;
+      if(s.extended && s.mode==Basis::Sensor) return false;
       if(calibration && (s.mode!=Basis::Sensor || s.pressure!=(i!=6) || s.ramp ||
           s.duration!=8000 || s.weight!=0 || s.until!=0 ||
           s.target!=(i==6 ? 100.f : 4.f+.5f*i))) return false;
       if(s.mode==Basis::Sensor) continue;
-      if(!s.pressure || !(s.target>=.1f)) return false;
+      if(!s.pressure || !(s.target>=.1f && s.target<=MaxExtendedPuck)) return false;
       if(s.mode==Basis::Fixed) {
-        if(!h.fixedValid() || (!s.extended && s.target+h.fixed>13)) return false;
+        if(!h.fixedValid() || s.target+h.fixed>SensorSpanBar) return false;
       } else if(flowCorrected(s.mode)) {
         const auto* model = s.mode==Basis::Trial ? trial : &h;
         if(!model || !model->dynamicValid() ||
+           s.target+model->pMax>SensorSpanBar ||
            (!s.extended && !model->withinLoad(s.target+model->pMax))) return false;
       } else return false;
     }
@@ -243,13 +247,13 @@ struct Controller {
       else if (s->pressure && next->mode == s->mode && (s->mode == Basis::Sensor || isfinite(puckTarget)))
         from = s->mode == Basis::Sensor ? target : puckTarget;
       else from = fmaxf(0, bar - offsetFor(next->mode));
-      // A ramp may enter or leave the extended range within the same basis.
-      // The outgoing step's permission never carries over to the new one.
+      // A power-to-pressure transition can start at a measured value higher
+      // than either recipe endpoint. Keep its starting estimate in range.
       if (next->mode != Basis::Sensor) {
         const auto& h = model(next->mode);
-        const float ceiling = next->extended ? MaxExtendedPuck :
-            flowCorrected(next->mode) ? h.pLoad - h.pMax : 13 - hydraulics.fixed;
-        from = fminf(from, ceiling);
+        const float span = next->mode == Basis::Fixed ? SensorSpanBar - h.fixed :
+            (next->extended ? SensorSpanBar : h.pLoad) - h.pMax;
+        from = fminf(from, fminf(MaxExtendedPuck, span));
       }
       if (!s->pressure) integral = 0;
       s = next;
@@ -268,16 +272,11 @@ struct Controller {
       drop = offsetFor(s->mode);
       puckTarget = target;
       target += drop;
-      // Keep the requested puck target in telemetry and history. Bound the
-      // PI setpoint separately, without masking a non-finite model result.
+      // PI follows the full compensated request. Only output saturates.
       if (!isfinite(target)) return stop("model", now);
-      if (s->extended) {
-        target = fminf(target, 13.f);
-      } else if (flowCorrected(s->mode)) {
+      if (!s->extended && flowCorrected(s->mode)) {
         if (!h.withinLoad(target)) return stop("model", now);
-        target = fminf(target,h.pLoad);
       }
-      if (target > 13) return stop("model", now);
       // With no commanded delivery or before cracking, pressure downstream is unknown.
       if (output > 0 && bar > drop) puck = bar - drop;
     }

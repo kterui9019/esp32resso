@@ -75,8 +75,14 @@ struct Archive {
   // Snapshot the request before any samples. Later edits or a different
   // viewer's dose must not change the shot or any page of a RAM export.
   float dose=NAN, ratio=0, target=0, stopAt=0;
+  float maxUpstreamTarget = NAN;
+  void observeTarget(float bar) {
+    if (!stopped.captured && isfinite(bar) && (!isfinite(maxUpstreamTarget) || bar > maxUpstreamTarget))
+      maxUpstreamTarget = bar;
+  }
   void setGoal(float input, float multiple, float grams, float correction) {
     stopped=StopInfo{};
+    maxUpstreamTarget=NAN;
     ratio=multiple;
     dose=multiple>0 ? input : NAN;
     target=grams;
@@ -103,8 +109,9 @@ struct Archive {
     if(from>=end || end>used) return Empty;
     // Reuse the stack space for the sample buffer after writing the header.
     {
-      StaticJsonDocument<JSON_OBJECT_SIZE(21)+JSON_OBJECT_SIZE(6)+128> doc;
+      StaticJsonDocument<JSON_OBJECT_SIZE(22)+JSON_OBJECT_SIZE(6)+128> doc;
       stopped.write(doc);
+      if (isfinite(maxUpstreamTarget)) doc["max_upstream_target_bar"] = roundf(maxUpstreamTarget*1000)/1000.;
       if (ratio>0) {
         doc["dose_g"]=roundf(dose*10)/10.;
         doc["ratio"]=roundf(ratio*100)/100.;

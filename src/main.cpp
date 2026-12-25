@@ -270,6 +270,8 @@ void process(float volts) {
           halt(pump.reason, now);
         else if (!dimmer::set(pump.output))
           halt("sync", now);
+        else if (isfinite(pump.puckTarget))
+          logbook.observeTarget(pump.target);
       }
     }
     record(now);
