@@ -48,6 +48,9 @@ article button,#list button+button,#erase{padding:8px;color:#ffa59e;background:n
 .picker select{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0}
 .picker:focus-within{border-color:var(--blue)}
 #tare{border-color:#345168;background:#1b303e;color:#a8dfff;font-size:13px;white-space:nowrap}
+#preheatTime{display:flex;align-items:center;gap:5px;white-space:nowrap}
+#preheatSeconds{width:64px;margin:0;padding:7px 5px;text-align:center;color:var(--light);background:var(--panel)}
+#preheatSeconds[aria-invalid=true]{border-color:var(--orange)}
 #tare svg{margin-right:4px;width:17px;vertical-align:-5px}
 .metrics{display:grid;grid-template-columns:1.08fr 1fr 1fr .88fr;gap:0;margin:18px 0}
 .metrics>div{min-width:0;text-align:center;border-left:1px solid var(--line)}
@@ -66,11 +69,12 @@ canvas{display:block;width:100%;height:clamp(165px,25svh,280px);margin:5px auto}
 #manual{padding:8px 2px 0}#speed{margin:0;cursor:pointer;min-width:0;border:0;flex:1;min-height:39px;padding:0}
 .steppers button{width:44px;padding:0;font-size:19px;line-height:1}
 .scale{padding:9px 0 0;flex-wrap:wrap}#ble{overflow-wrap:anywhere;color:var(--blue);flex:1}#fixedGoal{white-space:nowrap;font-size:13px;color:var(--blue)}
-#doseRow{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:9px 0 0;font-size:14px;white-space:nowrap}
-#doseRow label{display:flex;align-items:center;gap:5px}
-#dose{width:76px;margin:0;min-height:44px;padding:7px 6px;text-align:center;appearance:textfield;background:var(--panel);color:var(--light)}
+#brewInputs{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:9px;white-space:nowrap}
+#doseRow{flex:auto;display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:14px}
+#brewInputs label{display:flex;align-items:center;gap:4px}
+#grind,#dose{width:64px;margin:0;min-height:44px;padding:7px 6px;text-align:center;appearance:textfield;background:var(--panel);color:var(--light)}
 #dose::-webkit-inner-spin-button{appearance:none}
-#dose[aria-invalid=true]{border-color:var(--orange)}
+#grind[aria-invalid=true],#dose[aria-invalid=true]{border-color:var(--orange)}
 #ratioValue{color:var(--muted);font-variant-numeric:tabular-nums}
 #goal{color:var(--blue);font-weight:650}
 #finishFields{align-items:end}
@@ -78,8 +82,8 @@ canvas{display:block;width:100%;height:clamp(165px,25svh,280px);margin:5px auto}
 #finishFields.time{grid-template-columns:1fr}
 #finishValue span{display:flex;gap:6px;align-items:baseline}
 #finishPrefix{font-size:16px;color:var(--light);white-space:nowrap}
-#doseRow+.metrics{margin-top:13px}
-@media(max-width:359px){#doseRow{font-size:13px}#dose{width:63px}}
+#brewInputs+.metrics{margin-top:13px}
+@media(max-width:389px){#doseRow{font-size:13px}#dose,#grind{width:56px}#doseRow .blue{display:none}}
 #desc{display:flex;overflow:auto;gap:5px;margin:10px 0 6px;scrollbar-width:thin}
 #desc div{flex:1 0 55px;min-width:0;text-align:center;overflow-wrap:anywhere;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:6px 2px;color:var(--muted);font-size:12px}
 #desc span{display:block;font-variant-numeric:tabular-nums}#desc b{display:block;font-size:13px;color:var(--light)}#desc div.now{color:var(--orange);border-color:var(--orange);background:#30251b}
@@ -89,6 +93,11 @@ canvas{display:block;width:100%;height:clamp(165px,25svh,280px);margin:5px auto}
 #rescue{background:#30251c;border-radius:12px;padding:10px}#rescue button,#recovery a{display:block;width:100%;margin:7px 0;font-size:14px}#rescue button:first-child{background:var(--orange);color:#24170b}
 #space{display:block;margin:10px 0}#list .row{border-top:1px solid var(--line);padding:9px 0}
 #list button:first-child{flex:1;text-align:left}#name{color:var(--light)}#download{font-size:14px;color:var(--blue)}
+#list small{display:block;margin-top:2px;font-weight:400}#detail{scroll-margin-top:12px;padding-bottom:12px}
+#shotNotes{padding:12px 0;margin-bottom:12px;border-block:1px solid var(--line)}
+#shotNotes label{display:flex;align-items:center;gap:8px;white-space:nowrap;min-width:0}
+#grindNote{margin:0;color:var(--light)}#saveNotes{flex:none;color:var(--blue);font-size:14px}
+#taste{display:block;width:100%;resize:vertical;font-family:inherit;font-size:16px;line-height:1.4;margin-top:8px;padding:9px 12px;background:#10151a;color:var(--light);border:1px solid #38424c;border-radius:10px}
 #status{color:#ffd493;padding:8px;background:#30251c;border-radius:8px}
 footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);width:min(944px,100%);padding:7px 14px calc(12px + env(safe-area-inset-bottom));background:#101317fa;border-top:1px solid var(--line)}
 #reason{margin:0 auto 7px;text-align:center;min-height:18px;font-size:13px;line-height:1.38;color:#ffc68f}
@@ -173,10 +182,14 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <label class="picker"><svg viewBox="0 0 24 24"><path d="M3 17h3l3-10h6l4 7h2"/></svg><span><small>PROFILE</small><b id="picked">手動</b></span>
 <svg viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></svg><select id="mode" aria-label="抽出モード"><option value="-1">手動</option></select></label>
 <button id="tare" disabled><svg viewBox="0 0 24 24"><path d="M3 7h18M6 7l-3 12h18L18 7M10 12h4"/></svg>風袋引き</button>
+<label id="preheatTime" hidden>通水<input type="number" id="preheatSeconds" inputmode="numeric" min="1" max="30" step="1" required value="5" aria-label="予熱の通水時間（秒）">秒</label>
 </div>
+<div id="brewInputs" hidden>
+<label>挽き目<input id="grind" maxlength="24" autocomplete="off" spellcheck="false" placeholder="任意"></label>
 <div id="doseRow" hidden>
 <label>粉量<input type="number" id="dose" inputmode="decimal" min="1" max="100" step="0.1" required value="14" aria-label="粉量 g">g</label>
 <span id="ratioValue"></span><span aria-hidden="true" class="blue">→</span><output id="goal" for="dose"></output>
+</div>
 </div>
 <div class="metrics">
 <div class="mint"><small><span id="valueLabel">実測圧</span><i>bar</i></small><b id="value">—</b></div>
@@ -231,7 +244,13 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <section class="panel">
 <div class="row"><h2>ショット履歴</h2><button id="reload">更新</button></div>
 <small id="space">空き容量を確認中…</small><div id="recovery"></div>
-<div id="detail" hidden><p id="name"></p><p id="stopDetail" class="gold"></p><small><span class="mint">━ 圧力 bar</span>　<span class="gold">━ 出力 %</span>　<span class="blue">━ 重量 g（0〜100）</span></small><canvas id="plot"></canvas><p id="archiveKey" class="violet"></p>
+<div id="detail" hidden><small id="shotWhen" class="blue"></small><p id="name"></p><p id="stopDetail" class="gold"></p>
+<fieldset id="shotNotes">
+<div class="row"><label>挽き目<input id="grindNote" maxlength="24" autocomplete="off"></label><button id="saveNotes" disabled>メモを保存</button></div>
+<textarea id="taste" rows="2" maxlength="240" aria-label="味メモ" placeholder="味メモ"></textarea>
+</fieldset>
+<p id="notesStatus" class="gold" role="status"></p>
+<small><span class="mint">━ 圧力 bar</span>　<span class="gold">━ 出力 %</span>　<span class="blue">━ 重量 g（0〜100）</span></small><canvas id="plot"></canvas><p id="archiveKey" class="violet"></p>
 <div class="row"><a id="download" download>JSONを保存</a><button id="close">閉じる</button></div></div>
 <div id="list"></div>
 </section>
@@ -306,7 +325,7 @@ footer{position:fixed;z-index:4;bottom:0;left:50%;transform:translateX(-50%);wid
 <div class="row"><small>瞬時値</small><b id="instant">—</b></div>
 <div class="row"><small>直近5点の平均</small><b id="mean">—</b></div>
 <div class="row"><small>センサー出力 / ゼロ点</small><small id="volts">—</small></div>
-<p><small>抽出開始には瞬時値と平均値が両方とも1.00 bar未満である必要があります。温まった状態や圧力が残った状態でゼロ点校正しないでください。</small></p>
+<p><small>抽出開始には瞬時値と平均値が両方とも2.00 bar未満である必要があります。温まった状態や圧力が残った状態でゼロ点校正しないでください。</small></p>
 <button id="saveTrace" disabled>直近60秒の圧力をJSONで保存</button>
 </details>
 <details id="zc"><summary>Z-C フィルター <small id="zBrief">接続待ち</small></summary>
@@ -456,7 +475,7 @@ function redraw(){
     draw('live',rows,0,rows.at(-1)[0],true)
   }else if(showingShot){
     const right=Math.min(125000,Math.max(30000,Math.ceil((trace.at(-1)[0]+1)/15000)*15000))
-    $('scopeLabel').textContent=frame?.owner?'抽出経過 · 秒':'前回の抽出 · 秒'
+    $('scopeLabel').textContent=preheatTrace?(frame?.owner?'予熱経過 · 秒':'前回の予熱 · 秒'):(frame?.owner?'抽出経過 · 秒':'前回の抽出 · 秒')
     draw('live',trace,0,right)
   }else{
     $('scopeLabel').textContent='直近 60 秒'
@@ -487,7 +506,7 @@ function fileDownload(blob,name){
 }
 async function storage(){
  const seq=++storageSeq
- if(frame?.rec){$('space').textContent='記録終了後に更新できます。';return}
+ if(frame?.rec||frame?.owner){$('space').textContent='記録終了後に更新できます。';return}
  try{
   const d=await (await api('/storage')).json()
   if(seq!==storageSeq)return
@@ -504,7 +523,7 @@ async function storage(){
 }
 function storageState(f){
  const tag=[f.held,f.saved,f.save,f.err].join('/')
- if(!f.rec&&tag!==lastStorage){lastStorage=tag;storage()}
+ if(!f.rec&&!f.owner&&tag!==lastStorage){lastStorage=tag;storage()}
  $('warn').textContent=[f.err===1?'設定を読み込めません。履歴を退避して空き容量を確認し、再起動してください。':f.err===2?'保存領域を開けません。':'',
   f.held?'本体に未保存。'+(saveReasons[f.save]||'保存に失敗しました')+'。':f.save==='empty'?saveReasons.empty:''].filter(Boolean).join(' ')
  $('saved').textContent=f.held?'電源を切るとRAM内の記録が消えます。先にスマホへ保存してください。':
@@ -555,10 +574,79 @@ function shotStopDetail(d){
     return '上流圧 14 bar 到達 · '+num(d.high_ms/1000,3)+'秒（瞬時 '+num(d.high_raw_bar,3)+' / 平均 '+num(d.high_avg_bar,3)+' bar）'
   return ''
 }
+function shotWhen(unix){
+  if(!Number.isInteger(unix)||unix<=0)return ''
+  const d=new Date(unix*1000),two=v=>String(v).padStart(2,'0')
+  return d.getFullYear()+'/'+two(d.getMonth()+1)+'/'+two(d.getDate())+' '+two(d.getHours())+':'+two(d.getMinutes())
+}
+let shotData=null,shotSeq=0,listSeq=0,savingNotes=false
+function notesChanged(){
+  return shotData&&($('grindNote').value!==(shotData.grind??'')||$('taste').value!==(shotData.taste??''))
+}
+function noteIssue(){
+  const enc=new TextEncoder()
+  if(enc.encode($('grindNote').value).length>24)return '挽き目は半角24文字、全角8文字程度までです。'
+  if(enc.encode($('taste').value).length>240)return '味メモは半角240文字、全角80文字程度までです。'
+  return ''
+}
+function updateExport(){
+  const link=$('download')
+  if(link.href)URL.revokeObjectURL(link.href)
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(shotData)],{type:'application/json'}))
+  link.download='shot-'+selected+'.json'
+}
+$('grindNote').oninput=$('taste').oninput=()=>{
+  const issue=noteIssue()
+  $('notesStatus').textContent=issue
+  $('saveNotes').disabled=!!issue||!notesChanged()
+}
+$('saveNotes').onclick=async()=>{
+  if(savingNotes||!notesChanged()||noteIssue())return
+  const notes={grind:$('grindNote').value,taste:$('taste').value}
+  savingNotes=$('shotNotes').disabled=$('close').disabled=true
+  $('notesStatus').textContent='保存中…'
+  try{
+    await api('/notes?id='+selected,{method:'POST',body:new URLSearchParams(notes)})
+    Object.assign(shotData,notes)
+    updateExport()
+    $('saveNotes').disabled=true
+    $('notesStatus').textContent='保存しました'
+    storage()
+  }catch(e){$('notesStatus').textContent='保存できませんでした。抽出終了後に接続と空き容量を確認してください。'}
+  finally{savingNotes=$('shotNotes').disabled=$('close').disabled=false}
+}
+function closeShot(){
+  ++shotSeq
+  stored=[];selected=shotData=null
+  $('detail').hidden=true
+  const link=$('download')
+  if(link.href)URL.revokeObjectURL(link.href)
+  link.removeAttribute('href')
+}
+function leaveShot(){
+  if(savingNotes||(notesChanged()&&!confirm('未保存のメモを破棄しますか？')))return false
+  closeShot()
+  return true
+}
 async function show(id){
-  const url='/shot?id='+id
-  const data=await (await api(url)).json();stored=data.samples
+  if(!leaveShot())return
+  const seq=shotSeq
   selected=id
+  const data=await (await api('/shot?id='+id)).json()
+  if(seq!==shotSeq)return
+  const notes=await api('/notes?id='+id).then(r=>r.json()).catch(()=>null)
+  if(seq!==shotSeq)return
+  if(notes){
+    if(typeof notes.grind==='string')data.grind=notes.grind
+    if(typeof notes.taste==='string')data.taste=notes.taste
+  }
+  shotData=data;stored=data.samples
+  $('shotWhen').textContent=shotWhen(data.started_at)||'抽出日時の記録なし'
+  $('grindNote').value=data.grind??''
+  $('taste').value=data.taste??''
+  $('shotNotes').disabled=!notes
+  $('saveNotes').disabled=true
+  $('notesStatus').textContent=notes?'':'メモを取得できません。JSONには元の記録だけが含まれます。'
   $('archiveKey').textContent=data.estimates?'紫は推定パック圧、白破線はパック圧目標です。':''
   if(data.estimates){
     const goal=stored.reduce((max,s)=>Math.max(max,s[4]||0),0)
@@ -573,31 +661,39 @@ async function show(id){
     const final=Number.isFinite(data.final_g)?' · 実績 1:'+num(data.final_g/data.dose_g,2):''
     $('name').textContent+='　粉量 '+Number(data.dose_g.toFixed(1))+' g · 1:'+Number(data.ratio.toFixed(2))+' → 目標 '+Number(data.target_g.toFixed(1))+' g'+final
   }
-  $('download').href=url;$('download').download='shot-'+id+'.json'
-  redraw();$('detail').scrollIntoView({block:'nearest'})
+  updateExport()
+  redraw();$('detail').scrollIntoView({block:'start'})
 }
-$('close').onclick=()=>{stored=[];selected=null;$('detail').hidden=true}
+$('close').onclick=leaveShot
 async function list(){
-  const el=$('list')
+  const el=$('list'),seq=++listSeq
   try{
-    const ids=await (await api('/shots')).json()
-    el.textContent=ids.length?'':'記録はまだありません'
-    for(const id of ids.sort((a,b)=>b-a)){
+    const rows=await (await api('/shots?summary=1')).json()
+    if(seq!==listSeq)return
+    el.textContent=rows.length?'':'記録はまだありません'
+    const entries=rows.map(r=>Array.isArray(r)?r:[r])
+    for(const [id,started,ms] of entries.sort((a,b)=>b[0]-a[0])){
       const row=document.createElement('div');row.className='row'
       const open=document.createElement('button'),del=document.createElement('button')
       open.textContent='ショット #'+id;del.textContent='削除'
+      const info=[shotWhen(started),Number.isFinite(ms)?(ms/1000).toFixed(1)+'秒':''].filter(Boolean)
+      if(info.length){
+        const meta=document.createElement('small')
+        meta.textContent=info.join(' · ')
+        open.append(meta)
+      }
       open.onclick=()=>show(id).catch(e=>alert(e.message))
       del.onclick=async()=>{
-        if(!confirm('ショット #'+id+' を削除しますか？'))return
+        if(savingNotes||!confirm('ショット #'+id+' とメモを削除しますか？'))return
         try{
           await api('/shot?id='+id,{method:'DELETE'})
-          if(selected===id)$('close').click()
+          if(selected===id)closeShot()
           list();storage()
         }catch(e){alert(e.message)}
       }
       row.append(open,del);el.append(row)
     }
-  }catch(e){el.textContent='履歴を読み込めません'}
+  }catch(e){if(seq===listSeq)el.textContent='履歴を読み込めません'}
 }
 $('reload').onclick=()=>{list();storage()}
 $('zero').onclick=async()=>{
@@ -642,7 +738,7 @@ function netBlocked(){
 }
 function updateBlocked(){
   return netBlocked()||(frame.hz!==0||frame.otaQuiet!==true?'マシンの AC プラグを抜き、USB 給電だけで1秒以上待ってください。':
-    !Number.isFinite(frame.p)||!Number.isFinite(frame.instant)||frame.p>=1||frame.instant>=1?'圧力センサーと残圧を確認してください。':'')
+    !Number.isFinite(frame.p)||!Number.isFinite(frame.instant)?'圧力センサーを確認してください。':'')
 }
 function networkButtons(){
   if(!$('network').open)return
@@ -1644,6 +1740,9 @@ async function saveModel(op){
 $('saveHydro').onclick=()=>saveModel('save')
 $('clearHydro').onclick=()=>saveModel('clear')
 
+const preheatId=-2
+let preheatTrace=false
+const isPreheat=()=>+$('mode').value===preheatId
 const calibrationId=8,loadId=10 // reserved outside the eight editable slots
 const measuring=p=>!!(p?.calibration||p?.loadTest)
 const profileAt=i=>i===loadId?cfg?.loadProfile:i===calibrationId?cfg?.calibrationProfile:cfg?.profiles[i]
@@ -1755,8 +1854,19 @@ function send(cmd,extra={}){
   if(!ws||ws.readyState!==1||(!fresh()&&cmd!=='stop'))return
   ws.send(JSON.stringify({cmd,t:frame?.t,token:frame?.token,...extra}))
 }
-// Same integer rounding as Profile::goalFor. Only the dose is sent at start.
+// An optional grinder dial label, independent of pressure and stop logic.
+try{$('grind').value=localStorage.getItem('lastGrind')||''}catch{}
+function grindIssue(){
+  const value=$('grind').value
+  return new TextEncoder().encode(value).length>24||/[\x00-\x1f\x7f]/.test(value)
+    ?'挽き目は半角24文字、全角8文字程度までです。':''
+}
+// Same integer rounding as Profile::goalFor. Only the dose determines a ratio goal.
 function brewGoal(p,f){
+  if(isPreheat()){
+    const seconds=Number($('preheatSeconds').value)
+    return validDecimal(seconds,1,30,1)?{seconds}:{issue:'通水時間を1〜30秒の整数で入力してください'}
+  }
   const end=p?.steps.at(-1),ratio=end?.ratio||0
   if(!ratio)return {grams:end?.weight||0,ratio:0}
   const dose=Number($('dose').value)
@@ -1769,21 +1879,31 @@ function brewGoal(p,f){
 function validDecimal(value,min,max,scale){
   return Number.isFinite(value)&&value>=min&&value<=max&&Math.round(value*scale)/scale===value
 }
-$('dose').oninput=()=>render()
+$('grind').oninput=$('preheatSeconds').oninput=$('dose').oninput=()=>render()
 function dashboard(f,run,own,manual,p,goal){
  const {grams:w=0,ratio}=goal
  const busy=run||!!requested
  document.body.classList.toggle('running',run)
  $('mode').disabled=busy||!!f.rec||!cfg
+ const heat=isPreheat()
+ $('preheatTime').hidden=!heat
+ $('preheatSeconds').disabled=!heat||busy||!!f.rec||!cfg
+ $('preheatSeconds').setAttribute('aria-invalid',String(heat&&!!goal.issue))
+ $('tare').hidden=$('ble').hidden=heat
+ $('saved').hidden=(heat||preheatTrace)&&!f.held
+ $('useGram').hidden=heat||!!f.rec||f.link!=='stream'||f.unit===0||f.rx<5
  $('manual').hidden=!manual
  $('speed').disabled=(run&&(!own||f.profileId>=0||f.stage!=='手動'))||!!requested||!!f.post
  $('less').disabled=$('speed').disabled||+$('speed').value<=0
  $('more').disabled=$('speed').disabled||+$('speed').value>=100
  $('percent').textContent=$('speed').value+' %'
- $('picked').textContent=p?.name||(manual?'手動':'読み込み中…')
+ $('picked').textContent=heat?'予熱':p?.name||(manual?'手動':'読み込み中…')
  $('recipeInfo').hidden=!p
  $('switchView').hidden=busy||!!f.post
  $('switchView').textContent=preview?(trace.length?'前回の抽出に戻る':'実測に戻る'):'目標を見る'
+ $('brewInputs').hidden=heat||measuring(p)||!cfg
+ $('grind').disabled=busy||!!f.rec||$('brewInputs').hidden
+ $('grind').setAttribute('aria-invalid',String(!$('brewInputs').hidden&&!!grindIssue()))
  $('doseRow').hidden=!ratio
  $('dose').disabled=busy||!!f.rec||!ratio||!cfg
  $('dose').setAttribute('aria-invalid',String(!!goal.issue))
@@ -1792,7 +1912,7 @@ function dashboard(f,run,own,manual,p,goal){
    if($('goal').textContent!==label)$('goal').textContent=label
    $('ratioValue').textContent='1:'+Number(ratio.toFixed(2))
  }
- $('fixedGoal').textContent=!ratio&&w?'目標 '+w+' g':''
+ $('fixedGoal').textContent=heat?'出力100% · DOT不要':!ratio&&w?'目標 '+w+' g':''
  $('progress').hidden=!w
  $('progress').firstElementChild.style.width=(w?Math.min(100,Math.max(0,(f.g||0)*100/w)):0)+'%'
  const key=[w,cfg?.rev,$('mode').value,run?f.phaseId:-1,p?.name].join('|')
@@ -1826,16 +1946,16 @@ function dashboard(f,run,own,manual,p,goal){
  // even on a second phone. Post-shot logging by itself is not a run.
  $('stop').disabled=!(ws?.readyState===1&&busy)
  $('stop').parentElement.hidden=screen!=='brew'&&!busy
- $('tare').disabled=busy||!!f.rec||!fresh()||!['ok','fail'].includes(f.ble)
+ $('tare').disabled=heat||busy||!!f.rec||!fresh()||!['ok','fail'].includes(f.ble)
 }
 function render(){
   const f=frame||{},own=f.owner===me&&me!==0,run=!!f.owner,manual=$('mode').value==='-1'
   networkButtons()
   const p=current(),goal=brewGoal(p,f),w=goal.grams
-  const issue=goal.issue||stepIssue(p?.steps)
+  const issue=goal.issue||(!isPreheat()&&!measuring(p)&&grindIssue())||stepIssue(p?.steps)
   dashboard(f,run,own,manual,p,goal)
   const blocked=f.startState==='pressure'
-  const pressureReason='圧力待ち　'+(f.instant>=1&&f.p>=1?'瞬時値・平均値':f.instant>=1?'瞬時値':'平均値')+'が1.00 bar以上'
+  const pressureReason='圧力待ち　'+(f.instant>=2&&f.p>=2?'瞬時値・平均値':f.instant>=2?'瞬時値':'平均値')+'が2.00 bar以上'
   $('zero').disabled=!fresh()||run||!!f.rec||blocked||f.instant>=.5||f.p>=.5||f.startState==='samples'||f.p==null||f.instant==null
   let problem=uploading||f.updating?'ファームウェア更新中':!fresh()?'接続待ち':f.held?'未保存の履歴を確認してください':!f.zInit||!f.zTest?'Z-C 初期化エラー':f.p==null||f.startState==='sensor'?'圧力センサーを確認してください':
     f.post?'停止後の記録を保存中':f.startState==='samples'?'圧力測定の安定待ち':blocked?pressureReason+(!f.hz?' · ゼロクロス信号待ち':''):!f.hz?'ゼロクロス信号待ち':!cfg||cfg.rev!==f.rev?'設定を読み込み中':
@@ -1843,10 +1963,15 @@ function render(){
   if(!problem&&measuring(p)&&!$('calAck').checked)problem=(p.loadTest?'負荷測定':'空流し')+'の準備を確認してください'
   $('start').disabled=screen!=='brew'||!!problem||run||!!requested||writingTrial||!me
   const link=ws?.readyState===1
-  const note=run?(!fresh()?'通信遅延 · 抽出状態を確認':own?(p&&f.phaseId>=0?'フェーズ '+(f.phaseId+1)+' / '+p.steps.length+'　'+f.stage:'手動抽出中'):'ほかの端末で抽出中'):requested?'開始を確認中…':screen==='brew'?[reasons[f.why],problem].filter(Boolean).join(' · ')||'抽出準備完了':''
+  const heat=isPreheat(),activity=heat?'予熱中':'抽出中'
+  const active=heat?(goal.seconds?'予熱中 · 残り '+Math.max(0,Math.ceil(goal.seconds-f.elapsed/1000))+'秒':'予熱中'):
+    p&&f.phaseId>=0?'フェーズ '+(f.phaseId+1)+' / '+p.steps.length+'　'+f.stage:'手動抽出中'
+  const last=preheatTrace&&f.why==='done'?'予熱完了':reasons[f.why]
+  const note=run?(!fresh()?'通信遅延 · 抽出状態を確認':own?active:'ほかの端末で'+activity):requested?'開始を確認中…':
+    screen==='brew'?[last,problem].filter(Boolean).join(' · ')||(heat?'予熱準備完了':'抽出準備完了'):''
   $('reason').textContent=link?note:'再接続中 · 機器の状態を確認してください'
   $('reason').classList.toggle('ok',link&&fresh()&&!problem&&!requested&&!reasons[f.why])
-  $('start').querySelector('span').textContent=run?'抽出中':requested?'確認中…':'抽出開始'
+  $('start').querySelector('span').textContent=run?activity:requested?'確認中…':heat?'予熱開始':'抽出開始'
   document.querySelector('footer').hidden=screen!=='brew'&&!run&&!requested&&!$('status').textContent&&link
 
 }
@@ -1869,7 +1994,14 @@ $('start').onclick=()=>{
   const index=+$('mode').value
   const goal=brewGoal(current(),frame)
   if(goal.issue)return render()
-  preview=false;send('start',{v:4,recipeVersion:3,...(goal.ratio?{dose:goal.dose}:{}),calAck:$('calAck').checked,index,power:+$('speed').value,rev:cfg.rev})
+  const coffee=!isPreheat()&&!measuring(current())
+  if(coffee&&grindIssue())return render()
+  const grind=coffee?$('grind').value.trim():''
+  if(coffee)try{localStorage.setItem('lastGrind',grind)}catch{}
+  preview=false
+  send('start',{v:4,recipeVersion:3,index,rev:cfg.rev,calAck:$('calAck').checked,
+    ...(goal.seconds?{seconds:goal.seconds,power:100}:{power:+$('speed').value,started_at:Math.floor(Date.now()/1000)}),
+    ...(goal.ratio?{dose:goal.dose}:{}),...(grind?{grind}:{})})
   requested=Date.now();$('status').textContent='';render()
 }
 $('stop').onclick=()=>{
@@ -1985,7 +2117,7 @@ async function load(index){
     const data=await (await api('/plans')).json()
     const mode=index??+$('mode').value
     cfg=data;$('calAck').checked=false;loadModel()
-    $('mode').replaceChildren(new Option('手動','-1'));$('editPick').replaceChildren()
+    $('mode').replaceChildren(new Option('手動','-1'),new Option('予熱',preheatId));$('editPick').replaceChildren()
     cfg.profiles.forEach((p,i)=>{for(const id of ['mode','editPick'])$(id).add(new Option(p.name,i))})
     const tools=document.createElement('optgroup')
     tools.label='校正用'
@@ -1993,7 +2125,7 @@ async function load(index){
     if(cfg.loadProfile)tools.append(new Option(cfg.loadProfile.name,loadId))
     $('mode').append(tools)
     if(cfg.profiles.length<8)$('editPick').add(new Option('＋ 新規作成',cfg.profiles.length))
-    if(profileAt(mode))$('mode').value=mode
+    if(mode===preheatId||profileAt(mode))$('mode').value=mode
     if(cfg.profiles[mode])$('editPick').value=mode
     for(const key of ['kp','ki','drip'])$(key).value=cfg[key]
     phaseKey='';edit();render();redraw()
@@ -2042,7 +2174,13 @@ function connect(){
       holdUntil=0;trace=[];preview=false
       if(screen!=='brew')go('brew')
     }
-    if(f.owner&&Number.isInteger(f.profileId)&&(f.profileId===-1||profileAt(f.profileId)))$('mode').value=f.profileId
+    if(f.owner)preheatTrace=f.profileId===preheatId
+    if(f.owner&&!preheatTrace&&![calibrationId,loadId].includes(f.profileId)&&$('grind').value!==(f.grind??''))
+      $('grind').value=f.grind??''
+    if(f.owner&&Number.isInteger(f.profileId)&&(f.profileId===-1||f.profileId===preheatId||profileAt(f.profileId))){
+      $('mode').value=f.profileId
+      if(f.profileId===preheatId&&validDecimal(f.seconds,1,30,1)&&+$('preheatSeconds').value!==f.seconds)$('preheatSeconds').value=f.seconds
+    }
     // Post-shot logging continues on the ESP32. Keep both plotted samples
     // and their time axis independent of that log and the live diagnostics.
     if(f.owner&&performance.now()>=holdUntil)
@@ -2057,13 +2195,13 @@ function connect(){
     $('instant').textContent=bar(f.instant)
     $('mean').textContent=bar(p)
     $('volts').textContent=f.sensorV==null||f.zeroV==null?'—':f.sensorV.toFixed(4)+' / '+f.zeroV.toFixed(4)+' V'
-    $('pBrief').textContent=f.owner?'抽出中':f.post?'停止後':p==null?'センサー確認':f.startState==='pressure'?'1.00 bar以上':f.startState==='samples'?'測定中':''
+    $('pBrief').textContent=f.owner?'抽出中':f.post?'停止後':p==null?'センサー確認':f.startState==='pressure'?'2.00 bar以上':f.startState==='samples'?'測定中':''
     $('saveTrace').disabled=!points.length
     const estimating=!!f.owner&&f.puckTarget!=null
     $('valueLabel').textContent=estimating?'推定圧':'実測圧'
     $('value').parentElement.className=estimating?'violet':'mint'
     $('value').textContent=num(estimating?f.puck:p)
-    $('state').textContent=rec?'● 記録中':'● 接続中'
+    $('state').textContent=f.owner&&preheatTrace?'● 予熱中':rec?'● 記録中':'● 接続中'
     $('power').textContent=f.power
     $('elapsed').textContent=(f.elapsed/1000).toFixed(1)
     $('sync').textContent=f.hz?'Z-C '+f.hz+' Hz':'Z-C —'
@@ -2076,7 +2214,6 @@ function connect(){
       '基準から2 ms未満の重複は2件まで除外。運転中は1 ms未満の3件目も、前の半周期に3件なければ除外します。'
     ].join('\n')
     $('ble').textContent=f.ble==='search'?(links[f.link]||bleLabels.search):f.ble==='invalid'?'DOT · '+(issues[f.fault]||'データ異常'):bleLabels[f.ble]
-    $('useGram').hidden=!!f.rec||f.link!=='stream'||f.unit===0||f.rx<5
     $('grams').textContent=f.g==null?'—':f.g.toFixed(1)
     $('estimates').hidden=!estimating
     $('upstream').textContent=num(p);$('loss').textContent=num(f.drop);$('flow').textContent=num(f.flow)
@@ -2085,7 +2222,7 @@ function connect(){
     $('cupFlow').textContent=num(prior&&span>=800&&span<=1300&&prior[3]!=null&&f.g!=null?(f.g-prior[3])*1000/span:null)
     $('stage').textContent=(f.stage||(f.post?'停止後の記録':f.startState==='pressure'?'圧力待ち':'待機中'))+(f.puckTarget!=null?' · パック目標 '+num(f.puckTarget,1)+' bar':f.target!=null?' · 実測目標 '+f.target.toFixed(1)+' bar':'')
     storageState(f)
-    if(id!==lastId){lastId=id;list()}
+    if(id!==lastId){lastId=id;if(screen==='history')list()}
     render()
     if(screen==='brew'&&(justStopped||((f.owner||!trace.length)&&performance.now()-plotStamp>70))){plotStamp=performance.now();redraw()}
   }

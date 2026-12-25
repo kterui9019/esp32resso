@@ -13,7 +13,8 @@
     steps:Array.from({length:7},(_,i)=>({...phase(i===6?'最大出力':'測定 '+(i+1),i===6?100:4+i*.5,8),bar:i<6}))}
   const loadProfile={name:'負荷測定',loadTest:true,steps:[{...phase('負荷測定',100,20),bar:false}]}
   const plans={kp:8,ki:3,drip:1.5,rev:1,profiles,hydraulics,calibrationProfile,loadProfile,recipeVersion:3,needsCalibration:false}
-  const profileAt=i=>i===10?loadProfile:i===8?calibrationProfile:profiles[i]
+  const heat={name:'予熱',steps:[{...phase('予熱',100,5),bar:false}]}
+  const profileAt=i=>i===-2?heat:i===10?loadProfile:i===8?calibrationProfile:profiles[i]
   const corrected=s=>['fixed','dynamic','trial'].includes(s.mode)
   const modelFor=mode=>mode==='trial'?plans.trial?.hydraulics:plans.hydraulics
   function globalMode(){
@@ -96,7 +97,8 @@
   const shots={1:example('バルブ校正',valve,true),2:example('負荷測定',load,false,20000),3:ripple}
   const now=()=>Math.round(performance.now())
   let n=0,saved=3,profileId=0,phaseId=0,manual=0,start=null,stopAt=null,elapsed=0,g=0,code='idle',samples=[],p=0
-  let targetMass={}
+  let targetMass={},request={}
+  const notes={}
   let phaseStart=0,from=0,previousPower=0,previousGoal=null,estimates=false,maxUpstreamTarget=0
   function record(t,p,power,g,goal=null,puck=null,flow=null){
     const row=[t,Math.max(0,p),power,g]
@@ -145,14 +147,25 @@
     if(path==='/dot')return reply({version:'デモ',stage:'stream',scans:1,devices:1,attempts:1,notifications:n,weights:n,unit:'g',trailer:'0000',errors:0,lastError:0})
     if(path==='/storage')return reply({mounted:true,total:1441792,used:84356+JSON.stringify(shots).length,files:[]})
     if(path==='/shots')return reply(Object.keys(shots).map(Number))
+    if(path==='/shots?summary=1')return reply(Object.entries(shots).map(([id,row])=>[+id,row.started_at,row.stop_ms]))
+    if(path.startsWith('/notes?id=')){
+      const id=path.split('=')[1]
+      if(!shots[id])return reply(undefined,404)
+      if(opt.method==='POST'){
+        if(start!==null||stopAt!==null)return reply(undefined,409)
+        notes[id]=Object.fromEntries(opt.body)
+        return reply(undefined,204)
+      }
+      return reply(notes[id]||{})
+    }
     if(path.startsWith('/shot?id=')){
       const id=path.split('=')[1]
-      if(opt.method==='DELETE'){delete shots[id];return reply(undefined,204)}
+      if(opt.method==='DELETE'){delete shots[id];delete notes[id];return reply(undefined,204)}
       return reply(shots[id],shots[id]?200:404)
     }
     return reply(undefined,403)
   }
-  function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=now();code=reason}
+  function halt(reason){if(start===null)return;elapsed=now()-start;start=null;stopAt=profileId===-2?null:now();code=reason}
   // The simulated flow is a visual stand-in, not a prediction for a physical machine.
   function estimate({mode,extended},value,ms){
     const h=modelFor(mode),dynamic=mode==='dynamic'||mode==='trial'
@@ -210,7 +223,7 @@
           }else{
             p+=((target??power/8.25)-p)*.17+Math.sin(t/18)*.085
             if(drop!==null&&p>drop&&previousPower>0)puck=p-drop
-            if(elapsed>4700)g+=dt*Math.max(0,p)*.16
+            if(profileId!==-2&&elapsed>4700)g+=dt*Math.max(0,p)*.16
           }
           if(targetMass.goalGrams&&g>=targetMass.stopGrams)halt('weight')
           if(elapsed>=120000)halt('time')
@@ -227,6 +240,7 @@
                   ...(maxUpstreamTarget?{max_upstream_target_bar:maxUpstreamTarget}:{}),
                   ...(targetMass.goalGrams?{target_g:targetMass.goalGrams,stop_g:targetMass.stopGrams}:{}),
                   ...(targetMass.ratio?{dose_g:targetMass.dose,ratio:targetMass.ratio}:{})}
+              Object.assign(shots[saved],request,{stop_ms:elapsed})
               stopAt=null
             }else{g+=.025;record(t-stopAt+elapsed,p,0,g)}
           }
@@ -235,9 +249,11 @@
         n++
         this.onmessage({data:JSON.stringify({
           id:saved,saved,save:saved?'saved':'idle',t,p:Math.max(0,p),power:run?power:0,stage:run?stage:'',
-          g,ble:'ok',rx:n,wg:n,unit:0,link:'stream',err:0,hz:50,instant:p,startState:run||post?'busy':p>=1?'pressure':'ready',
+          g,ble:'ok',rx:n,wg:n,unit:0,link:'stream',err:0,hz:50,instant:p,startState:run||post?'busy':p>=2?'pressure':'ready',
           sensorV:.5+p/4,zeroV:.5,zRaw:n*6,zLast:642,zSkip:n,zLoss:0,zFault:0,zTest:true,zInit:true,
-          ready:!run&&!post&&p<1,owner:run?1:0,elapsed,rec:run||post,post,why:code,token:42,
+          ready:!run&&!post&&p<2,owner:run?1:0,elapsed,rec:(run&&profileId!==-2)||post,post,why:code,token:42,
+          ...(run&&profileId===-2?{seconds:heat.steps[0].ms/1000}:{}),
+          ...(run||post?request:{}),
           ...(run?{dose:targetMass.dose,goalGrams:targetMass.goalGrams}:{}),
           rev:plans.rev,profileId,phaseId,target,puckTarget,puck,flow,drop,pressureMode
         })})
@@ -248,12 +264,17 @@
       if(d.cmd==='tare'&&start===null&&stopAt===null)g=0
       if(d.cmd==='start'){
         if(!Number.isInteger(d.index)||d.rev!==plans.rev||start!==null||stopAt!==null)return
+        if(d.index===-2){
+          if(!Number.isInteger(d.seconds)||d.seconds<1||d.seconds>30||d.power!==100)return
+          heat.steps[0].ms=d.seconds*1000
+        }
         const plan=profileAt(d.index)
         const measuring=plan?.calibration||plan?.loadTest
         if(d.index!==-1&&(d.v!==4||(!measuring&&(d.recipeVersion!==plans.recipeVersion||!validProfile(plan)))))return
         if(measuring&&d.calAck!==true)return
         const target=shotTarget(plan,d.dose)
         if(!target||((measuring||target.goalGrams)&&Math.abs(g)>.3))return
+        request={...(d.started_at?{started_at:d.started_at}:{}),...(d.grind?{grind:d.grind}:{})}
         targetMass=target
         start=now();code='run';profileId=d.index;manual=d.power;samples=[]
         elapsed=phaseStart=phaseId=from=previousPower=maxUpstreamTarget=0
@@ -261,7 +282,7 @@
         estimates=!!plan?.steps.some(corrected)
         record(0,p,0,g)
       }
-      if(d.cmd==='set'){manual=d.power;if(!manual)halt('stop')}
+      if(d.cmd==='set'&&profileId===-1){manual=d.power;if(!manual)halt('stop')}
       if(d.cmd==='stop')halt('stop')
     }
     close(){clearInterval(this.timer);this.readyState=3}

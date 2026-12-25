@@ -91,7 +91,9 @@ int main(){
   // Drip recording and a subsequent loss of mains must not replace the cause.
   a.calibration=false;
   a.corrected=true;
-  a.setGoal(14,2,28,1.5f);
+  char dial[] = "4.25 + 半目盛";
+  a.setGoal(14,2,28,1.5f,1798236489,dial);
+  dial[0]='9';
   Phase phase;
   for (uint32_t t=0; t<=90000; t+=10000) phase.crossing(t);
   assert(phase.set(90000,95,true));
@@ -112,6 +114,9 @@ int main(){
   a.stopped.capture(8925,1.45f,1.68f,8.f,Phase::Trip{});
   a.finish(8,"sync",false,12);
   fs.saved.clear(); assert(save()==Saved && !deserializeJson(d,fs.saved));
+  assert(d["grind"]=="4.25 + 半目盛" && d["started_at"]==1798236489);
+  Summary summary(fs.saved.substr(0,64).c_str());
+  assert(summary.started==1798236489 && summary.timed && summary.duration==5925);
   assert(d["stop_ms"]==5925 && d["stop_weight_g"]==4.3 && d["final_g"]==8);
   assert(fabs(d["max_upstream_target_bar"].as<float>()-13.814f)<.0001f);
   assert(d["high_ms"]==1050 && fabs(d["high_raw_bar"].as<float>()-14.01f)<.001f);
@@ -119,6 +124,7 @@ int main(){
   assert(d["zc_bursts"]==1 && d["zc"]["short_count"]==4 && d["zc"]["interval_us"]==910);
   assert(d["zc"]["power"]==95 && d["zc"]["elapsed_us"]==910);
   page.clear();assert(a.encode(first,1,2,n)==Saved && !deserializeJson(d,page));
+  assert(d["grind"]=="4.25 + 半目盛" && d["started_at"]==1798236489);
   assert(d["stop_ms"]==5925 && d["zc"]["reason"]=="extra");
   assert(fabs(d["max_upstream_target_bar"].as<float>()-13.814f)<.0001f);
   a.setGoal(NAN,0,0,1.5f);
@@ -127,6 +133,10 @@ int main(){
   fs.saved.clear();assert(save()==Saved && !deserializeJson(d,fs.saved));
   assert(!d.containsKey("high_ms") && !d.containsKey("zc") && !d.containsKey("zc_bursts"));
   assert(!d.containsKey("max_upstream_target_bar"));
+  assert(!d.containsKey("started_at") && !d.containsKey("grind"));
+  Summary legacy(fs.saved.substr(0,64).c_str());
+  assert(!legacy.started && legacy.timed && legacy.duration==9698);
+  assert(!Summary("{}").timed && !Summary("").timed);
   assert(d["stop_ms"]==9698 && d["stop_weight_g"]==15.5);
   assert(fabs(d["stop_raw_bar"].as<float>()-14.01f)<.001f && d["final_g"]==18.5);
   assert(fabs(d["stop_avg_bar"].as<float>()-13.751f)<.001f);

@@ -1,6 +1,19 @@
 #pragma once
 #include <ArduinoJson.h>
 #include "control.h"
+// A rinse uses the existing timed-stage controller, without consuming a
+// recipe slot or depending on any saved calibration. Set only while idle.
+struct Preheat {
+  static constexpr int Id = -2;
+  Profile profile = {"予熱", 1, {{"予熱", false, false, 100, 0, 0, 0, Basis::Sensor, false, 0}}, false};
+  bool prepare(JsonVariantConst cmd) {
+    if (!cmd["seconds"].is<int>() || cmd["power"] != 100) return false;
+    const int seconds = cmd["seconds"];
+    if (seconds < 1 || seconds > 30) return false;
+    profile.steps[0].duration = seconds * 1000U;
+    return true;
+  }
+};
 struct Plans {
   // Include space for 8 x 8 distinct, full-length stage names on reload.
   static constexpr size_t JsonCapacity = 26 * 1024;

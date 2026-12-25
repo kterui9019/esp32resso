@@ -21,6 +21,7 @@ float grams = NAN;
 using Request = AsyncWebServerRequest;
 Controller pump;
 Plans plans;
+Preheat preheat;
 uint32_t token;
 float pressure = NAN, raw = NAN;
 SemaphoreHandle_t mutex;
@@ -69,7 +70,7 @@ bool saveSettings(float offset, const String& key) {
 
 String shotPath(uint32_t id) { return "/s" + String(id) + ".json"; }
 
-void scanShots(AsyncResponseStream* out) {
+void scanShots(AsyncResponseStream* out, bool summary = false) {
   File root = SPIFFS.open("/");
   bool first = true;
   for (File f = root.openNextFile(); f; f = root.openNextFile()) {
@@ -80,7 +81,20 @@ void scanShots(AsyncResponseStream* out) {
     if (id > lastId) lastId = id;
     if (out) {
       if (!first) out->print(',');
-      out->print(id);
+      if (summary) {
+        char prefix[65] = {};
+        f.read(reinterpret_cast<uint8_t*>(prefix), sizeof prefix - 1);
+        const history::Summary info(prefix);
+        out->print('[');
+        out->print(id);
+        out->print(',');
+        if (info.started) out->print(info.started);
+        else out->print("null");
+        out->print(',');
+        if (info.timed) out->print(info.duration);
+        else out->print("null");
+        out->print(']');
+      } else out->print(id);
       first = false;
     }
   }
@@ -210,6 +224,8 @@ float readSensor() {
   return v >= .25f && v <= 4.75f ? v : NAN;
 }
 #include "maintenance.h"
+#include "notes.h"
+static_assert(sizeof(logbook.grind) == notes::GrindBytes + 1, "grind capacity");
 StartState startState(uint32_t now, int freq) {
   if (updating() || home::changing) return StartState::Busy;
   return checkStart(logbook.held(),pump.running(),shot.active,filter.count,
@@ -261,7 +277,7 @@ void process(float volts) {
                  : !isfinite(grams) ? "wait"
                                     : "ok";
     if (pump.running()) {
-      logbook.stopped.observe(now - shot.start, raw, pressure);
+      if (shot.active) logbook.stopped.observe(now - shot.start, raw, pressure);
       if (gap)
         halt("stale", now);
       else {
@@ -305,12 +321,15 @@ void process(float volts) {
     msg["token"] = token;
     msg["rev"] = plans.rev;
     // UI only. Send the active profile/phase to every viewer.
-    msg["profileId"] = plans.indexOf(pump.profile);
+    const bool heating = pump.profile == &preheat.profile;
+    msg["profileId"] = heating ? Preheat::Id : plans.indexOf(pump.profile);
+    if (heating) msg["seconds"] = preheat.profile.steps[0].duration / 1000;
+    if (shot.active && logbook.grind[0]) msg["grind"] = logbook.grind;
     msg["phaseId"] = pump.profile ? pump.index : -1;
     msg["stage"] = pump.profile ? pump.profile->steps[pump.index].name : pump.running() ? "手動" : "";
     if (pump.profile) {
       if (pump.goalGrams > 0) msg["goalGrams"] = pump.goalGrams;
-      if (logbook.ratio > 0) msg["dose"] = logbook.dose;
+      if (shot.active && logbook.ratio > 0) msg["dose"] = logbook.dose;
       const auto& step = pump.profile->steps[pump.index];
       msg["pressureMode"] = modeName(step.mode);
       if (step.pressure) msg["target"] = pump.target;
@@ -374,6 +393,18 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
              d["index"].is<int>() && d["power"].is<int>()) {
     int i = d["index"], power = d["power"];
     const auto* selected = plans.byId(i);
+    if (i == Preheat::Id) {
+      if (!preheat.prepare(d.as<JsonVariantConst>())) return;
+      selected = &preheat.profile;
+    }
+    const char* grind = "";
+    if (d.containsKey("grind")) {
+      const JsonString setting = d["grind"].as<JsonString>();
+      if (!notes::validText(setting.c_str(), setting.size(), notes::GrindBytes)) return;
+      if (i != Preheat::Id && (!selected || !selected->measurement())) grind = setting.c_str();
+    }
+    // Only a label for the history. All control deadlines still use millis().
+    const uint32_t epoch = d["started_at"].is<uint32_t>() ? d["started_at"].as<uint32_t>() : 0;
     if ((!selected && i != -1) || power < 0 || power > 100 || (!selected && !power)) return;
     float dose = NAN;
     if (selected) {
@@ -397,9 +428,10 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
     pump.begin(id, now, selected, power, pressure, plans.trialFor(selected), dose);
     if (!pump.running()) { halt("model", now); return; }
     token = esp_random();
+    if (i == Preheat::Id) return;  // No coffee shot or drip recording for a rinse.
     logbook.calibration = pump.profile && pump.profile->calibration;
     logbook.corrected = pump.profile && pump.profile->corrected();
-    logbook.setGoal(dose, selected ? selected->ratio() : 0, pump.goalGrams, pump.correction);
+    logbook.setGoal(dose, selected ? selected->ratio() : 0, pump.goalGrams, pump.correction, epoch, grind);
     shot.begin(now);
     logbook.used = 0;
     strcpy(logbook.name, selected ? selected->name : "手動");
@@ -408,6 +440,7 @@ void onSocket(AsyncWebSocket*, AsyncWebSocketClient* c, AwsEventType type, void*
 }
 void routes() {
   homeRoutes();
+  notesRoutes();
   server.on("/ota",HTTP_POST,otaDone,nullptr,otaBody);
   live.setFilter(local);
   live.onEvent(onSocket);
@@ -558,13 +591,12 @@ void routes() {
   server.on("/shots", HTTP_GET, [](Request* r) {
     if (!authorized(r)) return r->send(403);
     if (!mounted) return r->send(503);
+    Lock lock;
+    if (pump.running() || shot.active || updating()) return r->send(409);
     auto out = r->beginResponseStream("application/json");
     out->addHeader("Cache-Control", "no-store");
     out->print('[');
-    {
-      Lock lock;
-      scanShots(out);
-    }
+    scanShots(out, r->hasParam("summary") && r->getParam("summary")->value() == "1");
     out->print(']');
     r->send(out);
   });
@@ -579,6 +611,7 @@ void routes() {
     if (r->method() == HTTP_DELETE) {
       Lock lock;
       if (!home::origin(r) || updating() || pump.running() || shot.active) return r->send(409);
+      if (!eraseNotes(id)) return r->send(500);
       return r->send(SPIFFS.remove(path) ? 204 : 500);
     }
     r->send(SPIFFS, path, "application/json");

@@ -66,6 +66,24 @@ struct StopInfo {
     }
   }
 };
+// Read the fixed leading fields only. Never parse thousands of samples just
+// to show the list. Older files can begin with stop_ms or have neither field.
+struct Summary {
+  uint32_t started = 0, duration = 0;
+  bool timed = false;
+  explicit Summary(const char* prefix) {
+    unsigned long epoch = 0, ms = 0;
+    char delimiter = 0;
+    if (sscanf(prefix, "{\"started_at\":%lu,\"stop_ms\":%lu%c", &epoch, &ms, &delimiter) == 3 &&
+        delimiter == ',') {
+      started = epoch;
+      timed = true;
+    } else {
+      timed = sscanf(prefix, "{\"stop_ms\":%lu%c", &ms, &delimiter) == 2 && delimiter == ',';
+    }
+    if (timed) duration = ms;
+  }
+};
 struct Archive {
   StopInfo stopped;
   Sample rows[2700];
@@ -75,12 +93,17 @@ struct Archive {
   // Snapshot the request before any samples. Later edits or a different
   // viewer's dose must not change the shot or any page of a RAM export.
   float dose=NAN, ratio=0, target=0, stopAt=0;
+  uint32_t startedAt = 0;
+  char grind[25] = {};
   float maxUpstreamTarget = NAN;
   void observeTarget(float bar) {
     if (!stopped.captured && isfinite(bar) && (!isfinite(maxUpstreamTarget) || bar > maxUpstreamTarget))
       maxUpstreamTarget = bar;
   }
-  void setGoal(float input, float multiple, float grams, float correction) {
+  void setGoal(float input, float multiple, float grams, float correction,
+               uint32_t epoch = 0, const char* setting = "") {
+    startedAt = epoch;
+    snprintf(grind, sizeof grind, "%s", setting);
     stopped=StopInfo{};
     maxUpstreamTarget=NAN;
     ratio=multiple;
@@ -109,8 +132,11 @@ struct Archive {
     if(from>=end || end>used) return Empty;
     // Reuse the stack space for the sample buffer after writing the header.
     {
-      StaticJsonDocument<JSON_OBJECT_SIZE(22)+JSON_OBJECT_SIZE(6)+128> doc;
+      StaticJsonDocument<JSON_OBJECT_SIZE(24)+JSON_OBJECT_SIZE(6)+128> doc;
+      // Preserve this prefix order for Summary.
+      if (startedAt) doc["started_at"] = startedAt;
       stopped.write(doc);
+      if (grind[0]) doc["grind"] = grind;
       if (isfinite(maxUpstreamTarget)) doc["max_upstream_target_bar"] = roundf(maxUpstreamTarget*1000)/1000.;
       if (ratio>0) {
         doc["dose_g"]=roundf(dose*10)/10.;
@@ -127,7 +153,7 @@ struct Archive {
       doc["stop"]=reason;
       doc["partial"]=partial;
       doc["count"]=used;
-      char header[768];
+      char header[960];
       size_t n=serializeJson(doc,header,sizeof header);
       if(doc.overflowed() || n<2 || n+13>=sizeof header || header[n-1]!='}') return Encode;
       memcpy(header+n-1,",\"samples\":[",12);
